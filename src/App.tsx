@@ -61,7 +61,7 @@ export default function App() {
   const loadPublicTelemetry = useCallback(async () => {
     try {
       const [plat, bs, w] = await Promise.all([
-        fetchPlatformStatus(),
+        fetchPlatformStatus(token ?? undefined),
         fetchBootstrapStatus().catch(() => null),
         fetchWorldState().catch(() => null),
       ]);
@@ -74,7 +74,7 @@ export default function App() {
     } catch (err) {
       setBootError(err instanceof Error ? err.message : 'Waiting for Rust server...');
     }
-  }, []);
+  }, [token]);
 
   const loadCatalogOnce = useCallback(async () => {
     try {
@@ -87,14 +87,21 @@ export default function App() {
 
   const loadPrivateOverview = useCallback(async (activeToken: string) => {
     try {
-      const [me, admin] = await Promise.all([
-        fetchCurrentOperator(activeToken),
-        fetchAdminOverview(activeToken),
-      ]);
+      const me = await fetchCurrentOperator(activeToken);
       setOperator(me);
+
+      // A web account is not an in-game staff role. Only staff accounts load admin data.
+      if (!me.is_staff) {
+        setAdminOverview(null);
+        return;
+      }
+
+      const admin = await fetchAdminOverview(activeToken);
       setAdminOverview(admin);
     } catch {
-      // token may have expired or Rust restarted with ephemeral key
+      // Clear stale authority data when a token expires or a server restart invalidates it.
+      setOperator(null);
+      setAdminOverview(null);
     }
   }, []);
 
@@ -133,6 +140,7 @@ export default function App() {
     setToken(null);
     setOperator(null);
     setAdminOverview(null);
+    setActiveTab('overview');
   }
 
   function handleRefreshAll() {
@@ -143,6 +151,11 @@ export default function App() {
   }
 
   const needsBootstrap = bootstrapStatus ? !bootstrapStatus.has_overseer : false;
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) =>
+      !(['authority', 'operatives', 'console'] as ActiveTab[]).includes(item.id) ||
+      operator?.is_staff === true,
+  );
   const snap = world?.snapshot;
   const hive = world?.hive_telemetry;
 
@@ -168,7 +181,7 @@ export default function App() {
 
           {/* Center: Single-line Navigation */}
           <nav aria-label="Primary navigation" className="flex items-center gap-1 overflow-x-auto">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
@@ -224,6 +237,13 @@ export default function App() {
         {bootError && !world && (
           <div className="p-4 bg-[#111827] border border-amber-800/60 rounded-xl text-xs text-amber-200">
             Starting authoritative Rust server (`zs-server`)... {bootError}
+          </div>
+        )}
+
+        {token && operator && !operator.is_staff && activeTab === 'overview' && (
+          <div className="p-4 bg-[#111827] border border-slate-800 rounded-xl text-xs text-slate-300">
+            Console account authenticated. This account has no active in-game staff authority.
+            Account registration and website access do not grant ZServer staff permissions.
           </div>
         )}
 
