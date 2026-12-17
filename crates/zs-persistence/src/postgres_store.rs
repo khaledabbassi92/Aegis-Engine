@@ -816,6 +816,20 @@ impl PlatformStore for PostgresStore {
         Ok(row.get::<i64, _>("cnt") > 0)
     }
 
+    async fn has_active_global_staff_role(&self, rank_id: &str) -> CoreResult<bool> {
+        let now = Utc::now();
+        let row = sqlx::query(
+            "SELECT COUNT(1) AS cnt FROM player_ranks
+             WHERE rank_id = $1 AND scope_server_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)",
+        )
+        .bind(rank_id)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_err)?;
+        Ok(row.get::<i64, _>("cnt") > 0)
+    }
+
     async fn log_command(&self, entry: &CommandAuditRecord) -> CoreResult<()> {
         sqlx::query(
             "INSERT INTO command_audit_log (id, actor_account_id, actor_label, source, server_id, raw_command, succeeded, outcome_summary, created_at)
