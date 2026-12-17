@@ -70,6 +70,8 @@ pub trait PlatformStore: Send + Sync {
         rank_id: &str,
         revoked_by: Option<AccountId>,
         reason: &str,
+        scope_server_id: Option<&str>,
+        all_scopes: bool,
     ) -> CoreResult<u64>;
     async fn list_rank_audit(
         &self,
