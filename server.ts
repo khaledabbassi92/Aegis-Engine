@@ -115,15 +115,19 @@ function startRustServer() {
   });
 }
 
-async function verifyStaffAuthorization(req: Request): Promise<{ ok: boolean; status: number; body: unknown }> {
+async function verifyStaffAuthorization(
+  req: Request,
+  permission: string,
+): Promise<{ ok: boolean; status: number; body: unknown }> {
   const auth = req.header('authorization');
   if (!auth || !auth.toLowerCase().startsWith('bearer ')) {
     return { ok: false, status: 401, body: { error: 'missing Authorization Bearer token' } };
   }
   try {
-    const resp = await fetch(`${RUST_HTTP_ORIGIN}/api/v1/admin/verify-staff`, {
+    const resp = await fetch(`${RUST_HTTP_ORIGIN}/api/v1/admin/verify-permission`, {
       method: 'POST',
-      headers: { Authorization: auth },
+      headers: { Authorization: auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission }),
     });
     const data = await resp.json().catch(() => ({}));
     return { ok: resp.ok, status: resp.status, body: data };
@@ -131,6 +135,7 @@ async function verifyStaffAuthorization(req: Request): Promise<{ ok: boolean; st
     return { ok: false, status: 503, body: { error: 'Rust server is unavailable' } };
   }
 }
+
 
 async function proxyToRust(req: Request, res: Response, targetPath: string) {
   const url = `${RUST_HTTP_ORIGIN}${targetPath}`;
@@ -163,7 +168,7 @@ async function bootstrap() {
   app.use(express.json({ limit: '512kb' }));
 
   // Supervisor status & logs
-  app.get('/api/platform/status', async (_req: Request, res: Response) => {
+  app.get('/api/platform/status', async (req: Request, res: Response) => {
     let rustHealthy = false;
     let rustHealthPayload: unknown = null;
     try {
@@ -176,20 +181,24 @@ async function bootstrap() {
       rustHealthy = false;
     }
 
+    const diagnostics = req.header('authorization')
+      ? await verifyStaffAuthorization(req, 'server.info')
+      : { ok: false };
+
     res.json({
       rust_running: Boolean(rustChild),
       rust_healthy: rustHealthy,
-      rust_pid: rustChild?.pid ?? null,
-      rust_binary: rustBinaryUsed,
+      rust_pid: diagnostics.ok ? rustChild?.pid ?? null : null,
+      rust_binary: diagnostics.ok ? rustBinaryUsed : 'restricted',
       uptime_secs: rustStartedAt ? Math.floor((Date.now() - rustStartedAt) / 1000) : 0,
       health: rustHealthPayload,
-      logs: logBuffer.slice(-80),
+      logs: diagnostics.ok ? logBuffer.slice(-80) : [],
     });
   });
 
   // Execute the real compiled `zs-server demo` verification suite (staff-only)
   app.post('/api/platform/demo', async (req: Request, res: Response) => {
-    const authCheck = await verifyStaffAuthorization(req);
+    const authCheck = await verifyStaffAuthorization(req, 'server.info');
     if (!authCheck.ok) {
       res.status(authCheck.status).json(authCheck.body);
       return;
@@ -221,7 +230,7 @@ async function bootstrap() {
 
   // Restart supervised Rust server process (staff-only)
   app.post('/api/platform/restart-rust', async (req: Request, res: Response) => {
-    const authCheck = await verifyStaffAuthorization(req);
+    const authCheck = await verifyStaffAuthorization(req, 'server.restart');
     if (!authCheck.ok) {
       res.status(authCheck.status).json(authCheck.body);
       return;
