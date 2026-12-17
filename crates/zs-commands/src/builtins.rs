@@ -586,14 +586,7 @@ impl CommandHandler for RankCmd {
                     })?;
                     let actor_assigns = ctx.store.list_player_ranks(actor_id).await?;
                     let reg = ctx.ranks.read().await;
-                    if !reg.has_permission(
-                        &actor_assigns,
-                        "admin.rank.revoke",
-                        Utc::now(),
-                        ctx.server.server_id(),
-                    ) {
-                        return Err(CoreError::Forbidden("admin.rank.revoke".into()));
-                    }
+                    // The subcommand permission was already checked against authority_server_id above.
                     reg.can_actor_manage_rank(
                         &actor_assigns,
                         rank_id,
