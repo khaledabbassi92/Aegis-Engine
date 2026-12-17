@@ -397,6 +397,31 @@ impl PlatformStore for PostgresStore {
         let assignment_id = Uuid::now_v7();
         let now = Utc::now();
         let mut tx = self.pool.begin().await.map_err(map_err)?;
+        // Serialize rank mutations for this account, then enforce one active assignment per scope.
+        let locked: Option<Uuid> = sqlx::query_scalar("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(target_account_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        if locked.is_none() {
+            return Err(CoreError::NotFound("target account not found".into()));
+        }
+        let existing: Option<Uuid> = sqlx::query_scalar(
+            "SELECT assignment_id FROM player_ranks
+             WHERE account_id = $1 AND rank_id = $2 AND scope_server_id IS NOT DISTINCT FROM $3
+               AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $4)
+             ORDER BY granted_at DESC LIMIT 1",
+        )
+        .bind(target_account_id)
+        .bind(rank_id)
+        .bind(scope_server_id)
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_err)?;
+        if let Some(existing_id) = existing {
+            return Err(CoreError::Conflict(format!("an active rank assignment already exists in this scope (assignment_id={})", existing_id)));
+        }
 
         sqlx::query(
             "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
