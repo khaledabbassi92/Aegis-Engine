@@ -52,6 +52,119 @@ impl PlatformStore for PostgresStore {
         Ok(())
     }
 
+    async fn create_account(
+        &self,
+        username: &str,
+        password_hash: &str,
+        default_rank_id: &str,
+    ) -> CoreResult<AccountRecord> {
+        let normalized = username.trim().to_ascii_lowercase();
+        if normalized.len() < 3 || normalized.len() > 24 {
+            return Err(CoreError::Validation(
+                "username must be 3..=24 characters".into(),
+            ));
+        }
+        let id = Uuid::now_v7();
+        let now = Utc::now();
+        let mut tx = self.pool.begin().await.map_err(map_err)?;
+
+        let res = sqlx::query(
+            "INSERT INTO accounts (id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at)
+             VALUES ($1, $2, $3, $4, FALSE, $5, $6)",
+        )
+        .bind(id)
+        .bind(username.trim())
+        .bind(&normalized)
+        .bind(password_hash)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await;
+
+        if let Err(e) = res {
+            let msg = e.to_string();
+            if msg.contains("unique") || msg.contains("duplicate") {
+                return Err(CoreError::Conflict("username is already registered".into()));
+            }
+            return Err(CoreError::Persistence(msg));
+        }
+
+        sqlx::query(
+            "INSERT INTO player_profiles (account_id, display_name, bio, preferred_title_rank_id, updated_at)
+             VALUES ($1, $2, '', $3, $4)",
+        )
+        .bind(id)
+        .bind(username.trim())
+        .bind(default_rank_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        sqlx::query(
+            "INSERT INTO player_progression (account_id, total_xp, level, kills, headshots, deaths, waves_survived, objectives_completed, damage_dealt, playtime_secs, updated_at)
+             VALUES ($1, 0, 1, 0, 0, 0, 0, 0, 0, 0, $2)",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        let inv = PlayerInventoryFoundation::default_for(id, now);
+        let weapons_val = serde_json::to_value(&inv.unlocked_weapons)
+            .map_err(|e| CoreError::Internal(e.to_string()))?;
+        sqlx::query(
+            "INSERT INTO player_inventory (account_id, unlocked_weapons_json, equipped_primary, equipped_secondary, loadout_slots, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(weapons_val)
+        .bind(&inv.equipped_primary)
+        .bind(&inv.equipped_secondary)
+        .bind(inv.loadout_slots as i16)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        sqlx::query(
+            "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
+             VALUES ($1, $2, $3, NULL, 'initial deployment clearance', $4, NULL, NULL, NULL)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id)
+        .bind(default_rank_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        sqlx::query(
+            "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
+             VALUES ($1, $2, NULL, 'grant', $3, NULL, 'initial deployment clearance', $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id)
+        .bind(default_rank_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        tx.commit().await.map_err(map_err)?;
+
+        Ok(AccountRecord {
+            id,
+            username: username.trim().to_string(),
+            normalized_username: normalized,
+            password_hash: password_hash.to_string(),
+            is_disabled: false,
+            created_at: now,
+            last_seen_at: now,
+        })
+    }
+
     async fn claim_initial_overseer(
         &self,
         username: &str,
