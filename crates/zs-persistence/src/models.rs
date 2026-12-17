@@ -114,3 +114,101 @@ pub struct ServerInstanceRecord {
     pub status: String,
     pub last_heartbeat_at: DateTime<Utc>,
 }
+
+/// Key in `platform_state` recording that the one-time web bootstrap claim has been used.
+pub const INITIAL_OVERSEER_MARKER_KEY: &str = "initial_overseer_claimed";
+
+/// Which assignments of a rank a revocation applies to.
+///
+/// Revoking `OVERSEER` "everywhere" and revoking it only on one shard are different operations;
+/// callers must say which they mean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RankScopeFilter {
+    /// Every active assignment of the rank, whatever its scope.
+    Any,
+    /// Only the global (all-servers) assignment.
+    Global,
+    /// Only the assignment scoped to this server id.
+    Server(String),
+}
+
+impl RankScopeFilter {
+    pub fn matches(&self, scope: Option<&str>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Global => scope.is_none(),
+            Self::Server(s) => scope == Some(s.as_str()),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Any => "any scope".into(),
+            Self::Global => "global scope".into(),
+            Self::Server(s) => format!("server `{s}`"),
+        }
+    }
+}
+
+/// State of the one-time web bootstrap ("claim the initial Overseer account").
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BootstrapState {
+    /// The claim marker exists: the bootstrap endpoint is permanently closed.
+    pub claim_recorded: bool,
+    pub claimed_by: Option<AccountId>,
+    /// Currently effective assignments of the bootstrap rank (any account, any scope).
+    pub active_holders: u64,
+}
+
+impl BootstrapState {
+    /// The web bootstrap may be used only while nothing has ever claimed it and nobody holds the
+    /// rank. Once claimed, recovery from a lockout goes through the server console, which is a
+    /// stronger credential than network reachability.
+    pub fn is_open(&self) -> bool {
+        !self.claim_recorded && self.active_holders == 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RankIntegrityIssueKind {
+    /// Two or more active assignments for the same account, rank and scope.
+    DuplicateActiveAssignment,
+    /// Past its expiry but never closed.
+    ExpiredNotClosed,
+    /// Assignment references an account that does not exist.
+    OrphanedAssignment,
+    /// `expires_at` is not after `granted_at`.
+    InvertedLifetime,
+    /// OVERSEER assignments exist but the bootstrap claim was never recorded.
+    BootstrapMarkerMissing,
+    /// An active assignment references a rank id absent from the loaded rank registry.
+    UnknownRank,
+    /// A PlayerIdentity rank is configured with staff-restricted permissions (firewall breach).
+    FirewallViolation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankIntegrityIssue {
+    pub kind: RankIntegrityIssueKind,
+    pub account_id: Option<AccountId>,
+    pub rank_id: Option<String>,
+    pub scope_server_id: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RankIntegrityReport {
+    pub total_assignments: u64,
+    /// Effective right now: not revoked and not past expiry.
+    pub active_assignments: u64,
+    /// `(rank_id, holders)` for every rank with at least one effective assignment.
+    pub active_rank_holders: Vec<(String, u64)>,
+    pub issues: Vec<RankIntegrityIssue>,
+}
+
+impl RankIntegrityReport {
+    pub fn is_consistent(&self) -> bool {
+        self.issues.is_empty()
+    }
+}

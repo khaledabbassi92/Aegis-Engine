@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod migrations;
 pub mod models;
 pub mod postgres_store;
 pub mod sqlite_store;
@@ -9,8 +10,9 @@ pub use auth::{
     TransferTicketClaims,
 };
 pub use models::{
-    AccountRecord, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord, PunishmentType,
-    ServerInstanceRecord,
+    AccountRecord, BootstrapState, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord,
+    PunishmentType, RankIntegrityIssue, RankIntegrityIssueKind, RankIntegrityReport,
+    RankScopeFilter, ServerInstanceRecord, INITIAL_OVERSEER_MARKER_KEY,
 };
 pub use postgres_store::PostgresStore;
 pub use sqlite_store::SqliteStore;

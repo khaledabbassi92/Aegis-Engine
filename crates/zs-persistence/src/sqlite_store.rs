@@ -1,18 +1,19 @@
+use crate::migrations::{self, Dialect, SQLITE_MIGRATIONS};
 use crate::models::{
-    AccountRecord, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord, PunishmentType,
-    ServerInstanceRecord,
+    AccountRecord, BootstrapState, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord,
+    PunishmentType, RankIntegrityIssue, RankIntegrityIssueKind, RankIntegrityReport,
+    RankScopeFilter, ServerInstanceRecord, INITIAL_OVERSEER_MARKER_KEY,
 };
 use crate::store::PlatformStore;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::{sqlite::SqlitePoolOptions, Row, SqlitePool};
+use sqlx::{sqlite::SqlitePoolOptions, Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use std::path::Path;
 use uuid::Uuid;
+use zs_core::security::validate_new_username;
 use zs_core::{AccountId, CoreError, CoreResult, SessionId};
 use zs_progression::{PlayerInventoryFoundation, PlayerStats, XpSource};
 use zs_ranks::{PlayerRankAssignment, RankAuditEntry};
-
-const SQLITE_MIGRATION_0001: &str = include_str!("../migrations_sqlite/0001_init.sql");
 
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -46,6 +47,7 @@ impl SqliteStore {
 
         let store = Self { pool };
         store.migrate().await?;
+        store.expire_stale_ranks().await?;
         Ok(store)
     }
 }
@@ -64,18 +66,294 @@ fn parse_dt(s: &str) -> CoreResult<DateTime<Utc>> {
         .map_err(|e| CoreError::Persistence(format!("invalid datetime `{s}`: {e}")))
 }
 
+/// Starts a write transaction that takes SQLite's write lock immediately (`BEGIN IMMEDIATE`).
+///
+/// A plain deferred transaction that reads first and writes later can fail with
+/// `SQLITE_BUSY_SNAPSHOT` when another writer commits in between. Taking the lock up front makes
+/// concurrent administrative operations queue behind each other (bounded by the busy timeout)
+/// instead of failing halfway.
+async fn begin_write(pool: &SqlitePool) -> CoreResult<Transaction<'static, Sqlite>> {
+    pool.begin_with("BEGIN IMMEDIATE").await.map_err(map_err)
+}
+
+struct AuditRow<'a> {
+    target: &'a str,
+    actor: Option<&'a str>,
+    action: &'a str,
+    rank_id: &'a str,
+    scope: Option<&'a str>,
+    reason: &'a str,
+    at: &'a str,
+}
+
+async fn insert_rank_audit(conn: &mut SqliteConnection, row: AuditRow<'_>) -> CoreResult<()> {
+    sqlx::query(
+        "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(row.target)
+    .bind(row.actor)
+    .bind(row.action)
+    .bind(row.rank_id)
+    .bind(row.scope)
+    .bind(row.reason)
+    .bind(row.at)
+    .execute(conn)
+    .await
+    .map_err(map_err)?;
+    Ok(())
+}
+
+/// Closes assignments past their expiry (optionally only for one account). Must run inside a
+/// write transaction. Returns how many assignments were closed.
+async fn close_expired(
+    conn: &mut SqliteConnection,
+    account: Option<&str>,
+    now_str: &str,
+) -> CoreResult<u64> {
+    let rows = sqlx::query(
+        "SELECT assignment_id, account_id, rank_id, scope_server_id FROM player_ranks
+         WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?1
+           AND (?2 IS NULL OR account_id = ?2)",
+    )
+    .bind(now_str)
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_err)?;
+
+    let mut closed = 0;
+    for r in rows {
+        let assignment_id: String = r.get("assignment_id");
+        let target: String = r.get("account_id");
+        let rank_id: String = r.get("rank_id");
+        let scope: Option<String> = r.get("scope_server_id");
+        let res = sqlx::query(
+            "UPDATE player_ranks SET revoked_at = expires_at WHERE assignment_id = ? AND revoked_at IS NULL",
+        )
+        .bind(&assignment_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(map_err)?;
+        if res.rows_affected() > 0 {
+            insert_rank_audit(
+                &mut *conn,
+                AuditRow {
+                    target: &target,
+                    actor: None,
+                    action: "expire",
+                    rank_id: &rank_id,
+                    scope: scope.as_deref(),
+                    reason: &format!("assignment {assignment_id} reached its expiry"),
+                    at: now_str,
+                },
+            )
+            .await?;
+            closed += 1;
+        }
+    }
+    Ok(closed)
+}
+
+/// Inserts an account with its profile, progression, inventory and default rank. Must run inside
+/// a write transaction; the caller commits.
+async fn insert_account(
+    conn: &mut SqliteConnection,
+    username: &str,
+    password_hash: &str,
+    default_rank_id: &str,
+) -> CoreResult<AccountRecord> {
+    let username = validate_new_username(username)?;
+    let normalized = username.to_ascii_lowercase();
+    let id = Uuid::now_v7();
+    let now = Utc::now();
+    let now_str = now.to_rfc3339();
+    let id_str = id.to_string();
+
+    let res = sqlx::query(
+        "INSERT INTO accounts (id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)",
+    )
+    .bind(&id_str)
+    .bind(&username)
+    .bind(&normalized)
+    .bind(password_hash)
+    .bind(&now_str)
+    .bind(&now_str)
+    .execute(&mut *conn)
+    .await;
+    if let Err(e) = res {
+        let msg = e.to_string();
+        if msg.contains("UNIQUE") {
+            return Err(CoreError::Conflict("username is already registered".into()));
+        }
+        return Err(CoreError::Persistence(msg));
+    }
+
+    sqlx::query(
+        "INSERT INTO player_profiles (account_id, display_name, bio, preferred_title_rank_id, updated_at)
+         VALUES (?, ?, '', ?, ?)",
+    )
+    .bind(&id_str)
+    .bind(&username)
+    .bind(default_rank_id)
+    .bind(&now_str)
+    .execute(&mut *conn)
+    .await
+    .map_err(map_err)?;
+
+    sqlx::query(
+        "INSERT INTO player_progression (account_id, total_xp, level, kills, headshots, deaths, waves_survived, objectives_completed, damage_dealt, playtime_secs, updated_at)
+         VALUES (?, 0, 1, 0, 0, 0, 0, 0, 0, 0, ?)",
+    )
+    .bind(&id_str)
+    .bind(&now_str)
+    .execute(&mut *conn)
+    .await
+    .map_err(map_err)?;
+
+    let inv = PlayerInventoryFoundation::default_for(id, now);
+    let weapons_json = serde_json::to_string(&inv.unlocked_weapons)
+        .map_err(|e| CoreError::Internal(e.to_string()))?;
+    sqlx::query(
+        "INSERT INTO player_inventory (account_id, unlocked_weapons_json, equipped_primary, equipped_secondary, loadout_slots, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id_str)
+    .bind(&weapons_json)
+    .bind(&inv.equipped_primary)
+    .bind(&inv.equipped_secondary)
+    .bind(inv.loadout_slots as i64)
+    .bind(&now_str)
+    .execute(&mut *conn)
+    .await
+    .map_err(map_err)?;
+
+    insert_assignment(
+        &mut *conn,
+        &id_str,
+        default_rank_id,
+        None,
+        "initial deployment clearance",
+        &now_str,
+        None,
+        None,
+    )
+    .await?;
+
+    Ok(AccountRecord {
+        id,
+        username,
+        normalized_username: normalized,
+        password_hash: password_hash.to_string(),
+        is_disabled: false,
+        created_at: now,
+        last_seen_at: now,
+    })
+}
+
+/// Inserts an active assignment plus its `grant` audit row. Returns the new assignment id.
+#[allow(clippy::too_many_arguments)]
+async fn insert_assignment(
+    conn: &mut SqliteConnection,
+    account_id: &str,
+    rank_id: &str,
+    granted_by: Option<&str>,
+    reason: &str,
+    now_str: &str,
+    expires_str: Option<&str>,
+    scope: Option<&str>,
+) -> CoreResult<Uuid> {
+    let assignment_id = Uuid::now_v7();
+    let res = sqlx::query(
+        "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+    )
+    .bind(assignment_id.to_string())
+    .bind(account_id)
+    .bind(rank_id)
+    .bind(granted_by)
+    .bind(reason)
+    .bind(now_str)
+    .bind(expires_str)
+    .bind(scope)
+    .execute(&mut *conn)
+    .await;
+    if let Err(e) = res {
+        let msg = e.to_string();
+        if msg.contains("UNIQUE") {
+            return Err(CoreError::Conflict(format!(
+                "account already holds active rank `{rank_id}` ({})",
+                scope.unwrap_or("global")
+            )));
+        }
+        if msg.contains("FOREIGN KEY") {
+            return Err(CoreError::NotFound("account not found".into()));
+        }
+        return Err(CoreError::Persistence(msg));
+    }
+    insert_rank_audit(
+        &mut *conn,
+        AuditRow {
+            target: account_id,
+            actor: granted_by,
+            action: "grant",
+            rank_id,
+            scope,
+            reason,
+            at: now_str,
+        },
+    )
+    .await?;
+    Ok(assignment_id)
+}
+
 #[async_trait]
 impl PlatformStore for SqliteStore {
     async fn migrate(&self) -> CoreResult<()> {
-        for stmt in SQLITE_MIGRATION_0001.split(';') {
-            let trimmed = stmt.trim();
-            if trimmed.is_empty() {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )",
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(map_err)?;
+
+        for m in SQLITE_MIGRATIONS {
+            let now = Utc::now();
+            let mut tx = begin_write(&self.pool).await?;
+            // Claim the version first: if another process already applied (or is applying) it,
+            // the insert is a no-op and we skip. A failure below rolls the claim back too.
+            let claimed = sqlx::query(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)
+                 ON CONFLICT(version) DO NOTHING",
+            )
+            .bind(m.version)
+            .bind(m.name)
+            .bind(now.to_rfc3339())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_err)?
+            .rows_affected();
+            if claimed == 0 {
                 continue;
             }
-            sqlx::query(trimmed)
-                .execute(&self.pool)
-                .await
-                .map_err(map_err)?;
+            for stmt in migrations::statements(&migrations::render(m.sql, now, Dialect::Sqlite)) {
+                sqlx::query(&stmt).execute(&mut *tx).await.map_err(|e| {
+                    CoreError::Persistence(format!(
+                        "migration {} `{}` failed: {e} (statement: {})",
+                        m.version,
+                        m.name,
+                        stmt.lines().next().unwrap_or_default()
+                    ))
+                })?;
+            }
+            tx.commit().await.map_err(map_err)?;
+            tracing::info!(version = m.version, name = m.name, "applied sqlite migration");
         }
         Ok(())
     }
@@ -86,117 +364,10 @@ impl PlatformStore for SqliteStore {
         password_hash: &str,
         default_rank_id: &str,
     ) -> CoreResult<AccountRecord> {
-        let normalized = username.trim().to_ascii_lowercase();
-        if normalized.len() < 3 || normalized.len() > 24 {
-            return Err(CoreError::Validation(
-                "username must be 3..=24 characters".into(),
-            ));
-        }
-
-        let id = Uuid::now_v7();
-        let now = Utc::now();
-        let now_str = now.to_rfc3339();
-        let id_str = id.to_string();
-
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
-
-        let res = sqlx::query(
-            "INSERT INTO accounts (id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at)
-             VALUES (?, ?, ?, ?, 0, ?, ?)",
-        )
-        .bind(&id_str)
-        .bind(username.trim())
-        .bind(&normalized)
-        .bind(password_hash)
-        .bind(&now_str)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await;
-
-        if let Err(e) = res {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE") {
-                return Err(CoreError::Conflict("username is already registered".into()));
-            }
-            return Err(CoreError::Persistence(msg));
-        }
-
-        sqlx::query(
-            "INSERT INTO player_profiles (account_id, display_name, bio, preferred_title_rank_id, updated_at)
-             VALUES (?, ?, '', ?, ?)",
-        )
-        .bind(&id_str)
-        .bind(username.trim())
-        .bind(default_rank_id)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
-        sqlx::query(
-            "INSERT INTO player_progression (account_id, total_xp, level, kills, headshots, deaths, waves_survived, objectives_completed, damage_dealt, playtime_secs, updated_at)
-             VALUES (?, 0, 1, 0, 0, 0, 0, 0, 0, 0, ?)",
-        )
-        .bind(&id_str)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
-        let inv = PlayerInventoryFoundation::default_for(id, now);
-        let weapons_json = serde_json::to_string(&inv.unlocked_weapons)
-            .map_err(|e| CoreError::Internal(e.to_string()))?;
-        sqlx::query(
-            "INSERT INTO player_inventory (account_id, unlocked_weapons_json, equipped_primary, equipped_secondary, loadout_slots, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id_str)
-        .bind(&weapons_json)
-        .bind(&inv.equipped_primary)
-        .bind(&inv.equipped_secondary)
-        .bind(inv.loadout_slots as i64)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
-        let assignment_id = Uuid::now_v7().to_string();
-        let audit_id = Uuid::now_v7().to_string();
-        sqlx::query(
-            "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
-             VALUES (?, ?, ?, NULL, 'initial deployment clearance', ?, NULL, NULL, NULL)",
-        )
-        .bind(&assignment_id)
-        .bind(&id_str)
-        .bind(default_rank_id)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
-        sqlx::query(
-            "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
-             VALUES (?, ?, NULL, 'grant', ?, NULL, 'initial deployment clearance', ?)",
-        )
-        .bind(&audit_id)
-        .bind(&id_str)
-        .bind(default_rank_id)
-        .bind(&now_str)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
+        let mut tx = begin_write(&self.pool).await?;
+        let acct = insert_account(&mut tx, username, password_hash, default_rank_id).await?;
         tx.commit().await.map_err(map_err)?;
-
-        Ok(AccountRecord {
-            id,
-            username: username.trim().to_string(),
-            normalized_username: normalized,
-            password_hash: password_hash.to_string(),
-            is_disabled: false,
-            created_at: now,
-            last_seen_at: now,
-        })
+        Ok(acct)
     }
 
     async fn get_account_by_username(&self, username: &str) -> CoreResult<Option<AccountRecord>> {
@@ -384,45 +555,51 @@ impl PlatformStore for SqliteStore {
         expires_at: Option<DateTime<Utc>>,
         scope_server_id: Option<&str>,
     ) -> CoreResult<PlayerRankAssignment> {
-        let assignment_id = Uuid::now_v7();
         let now = Utc::now();
+        if let Some(exp) = expires_at {
+            if exp <= now {
+                return Err(CoreError::Validation(
+                    "rank expiry must be in the future".into(),
+                ));
+            }
+        }
         let now_str = now.to_rfc3339();
-        let exp_str = expires_at.map(|d| d.to_rfc3339());
+        let target_str = target_account_id.to_string();
         let actor_str = granted_by.map(|u| u.to_string());
+        let exp_str = expires_at.map(|d| d.to_rfc3339());
 
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
+        let mut tx = begin_write(&self.pool).await?;
+        close_expired(&mut tx, Some(&target_str), &now_str).await?;
 
-        sqlx::query(
-            "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+        let existing = sqlx::query(
+            "SELECT assignment_id FROM player_ranks
+             WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL
+               AND COALESCE(scope_server_id, '') = COALESCE(?, '')",
         )
-        .bind(assignment_id.to_string())
-        .bind(target_account_id.to_string())
-        .bind(rank_id)
-        .bind(&actor_str)
-        .bind(reason)
-        .bind(&now_str)
-        .bind(&exp_str)
-        .bind(scope_server_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_err)?;
-
-        sqlx::query(
-            "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
-             VALUES (?, ?, ?, 'grant', ?, ?, ?, ?)",
-        )
-        .bind(Uuid::now_v7().to_string())
-        .bind(target_account_id.to_string())
-        .bind(&actor_str)
+        .bind(&target_str)
         .bind(rank_id)
         .bind(scope_server_id)
-        .bind(reason)
-        .bind(&now_str)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(map_err)?;
+        if existing.is_some() {
+            return Err(CoreError::Conflict(format!(
+                "account already holds active rank `{rank_id}` ({}); revoke it first to change its lifetime",
+                scope_server_id.unwrap_or("global")
+            )));
+        }
 
+        let assignment_id = insert_assignment(
+            &mut tx,
+            &target_str,
+            rank_id,
+            actor_str.as_deref(),
+            reason,
+            &now_str,
+            exp_str.as_deref(),
+            scope_server_id,
+        )
+        .await?;
         tx.commit().await.map_err(map_err)?;
 
         Ok(PlayerRankAssignment {
@@ -438,47 +615,307 @@ impl PlatformStore for SqliteStore {
         })
     }
 
-    async fn revoke_rank(
+    async fn revoke_rank_scoped(
         &self,
         target_account_id: AccountId,
         rank_id: &str,
+        scope: &RankScopeFilter,
         revoked_by: Option<AccountId>,
         reason: &str,
     ) -> CoreResult<u64> {
         let now_str = Utc::now().to_rfc3339();
+        let target_str = target_account_id.to_string();
         let actor_str = revoked_by.map(|u| u.to_string());
 
-        let mut tx = self.pool.begin().await.map_err(map_err)?;
+        let mut tx = begin_write(&self.pool).await?;
+        // Anything already past expiry is closed as an expiry, not credited to this revocation.
+        close_expired(&mut tx, Some(&target_str), &now_str).await?;
 
-        let res = sqlx::query(
-            "UPDATE player_ranks SET revoked_at = ? WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL",
+        let rows = sqlx::query(
+            "SELECT assignment_id, scope_server_id FROM player_ranks
+             WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL",
         )
-        .bind(&now_str)
-        .bind(target_account_id.to_string())
+        .bind(&target_str)
         .bind(rank_id)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
         .map_err(map_err)?;
 
-        let count = res.rows_affected();
-        if count > 0 {
-            sqlx::query(
-                "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
-                 VALUES (?, ?, ?, 'revoke', ?, NULL, ?, ?)",
+        let mut count = 0;
+        for r in rows {
+            let row_scope: Option<String> = r.get("scope_server_id");
+            if !scope.matches(row_scope.as_deref()) {
+                continue;
+            }
+            let assignment_id: String = r.get("assignment_id");
+            let res = sqlx::query(
+                "UPDATE player_ranks SET revoked_at = ? WHERE assignment_id = ? AND revoked_at IS NULL",
             )
-            .bind(Uuid::now_v7().to_string())
-            .bind(target_account_id.to_string())
-            .bind(&actor_str)
-            .bind(rank_id)
-            .bind(reason)
             .bind(&now_str)
+            .bind(&assignment_id)
             .execute(&mut *tx)
             .await
             .map_err(map_err)?;
+            if res.rows_affected() > 0 {
+                insert_rank_audit(
+                    &mut tx,
+                    AuditRow {
+                        target: &target_str,
+                        actor: actor_str.as_deref(),
+                        action: "revoke",
+                        rank_id,
+                        scope: row_scope.as_deref(),
+                        reason,
+                        at: &now_str,
+                    },
+                )
+                .await?;
+                count += 1;
+            }
         }
-
         tx.commit().await.map_err(map_err)?;
         Ok(count)
+    }
+
+    async fn expire_stale_ranks(&self) -> CoreResult<u64> {
+        let now_str = Utc::now().to_rfc3339();
+        let mut tx = begin_write(&self.pool).await?;
+        let closed = close_expired(&mut tx, None, &now_str).await?;
+        tx.commit().await.map_err(map_err)?;
+        Ok(closed)
+    }
+
+    async fn claim_initial_overseer(
+        &self,
+        username: &str,
+        password_hash: &str,
+        default_rank_id: &str,
+        overseer_rank_id: &str,
+    ) -> CoreResult<AccountRecord> {
+        let now_str = Utc::now().to_rfc3339();
+        let mut tx = begin_write(&self.pool).await?;
+
+        // (1) The marker row is the atomic guard: its primary key admits exactly one claimant.
+        let claimed = sqlx::query(
+            "INSERT INTO platform_state (key, value, updated_at) VALUES (?, '', ?)
+             ON CONFLICT(key) DO NOTHING",
+        )
+        .bind(INITIAL_OVERSEER_MARKER_KEY)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?
+        .rows_affected();
+        if claimed == 0 {
+            return Err(CoreError::Conflict(
+                "initial OVERSEER account has already been claimed".into(),
+            ));
+        }
+
+        // (2) Defence in depth for databases whose marker predates this check.
+        close_expired(&mut tx, None, &now_str).await?;
+        let holders: i64 = sqlx::query(
+            "SELECT COUNT(1) AS cnt FROM player_ranks WHERE rank_id = ? AND revoked_at IS NULL",
+        )
+        .bind(overseer_rank_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_err)?
+        .get("cnt");
+        if holders > 0 {
+            return Err(CoreError::Conflict(
+                "initial OVERSEER account has already been claimed".into(),
+            ));
+        }
+
+        // (3)+(4) Account and rank in the same transaction: no orphan account on failure.
+        let acct = insert_account(&mut tx, username, password_hash, default_rank_id).await?;
+        insert_assignment(
+            &mut tx,
+            &acct.id.to_string(),
+            overseer_rank_id,
+            None,
+            "Initial command console bootstrap claim",
+            &now_str,
+            None,
+            None,
+        )
+        .await?;
+        sqlx::query("UPDATE platform_state SET value = ? WHERE key = ?")
+            .bind(acct.id.to_string())
+            .bind(INITIAL_OVERSEER_MARKER_KEY)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        tx.commit().await.map_err(map_err)?;
+        Ok(acct)
+    }
+
+    async fn bootstrap_state(&self, overseer_rank_id: &str) -> CoreResult<BootstrapState> {
+        let marker = sqlx::query("SELECT value FROM platform_state WHERE key = ?")
+            .bind(INITIAL_OVERSEER_MARKER_KEY)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_err)?;
+        let claimed_by = match &marker {
+            Some(r) => {
+                let v: String = r.get("value");
+                if v.is_empty() {
+                    None
+                } else {
+                    Some(parse_uuid(&v)?)
+                }
+            }
+            None => None,
+        };
+        let holders: i64 = sqlx::query(
+            "SELECT COUNT(1) AS cnt FROM player_ranks
+             WHERE rank_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        )
+        .bind(overseer_rank_id)
+        .bind(Utc::now().to_rfc3339())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_err)?
+        .get("cnt");
+        Ok(BootstrapState {
+            claim_recorded: marker.is_some(),
+            claimed_by,
+            active_holders: holders as u64,
+        })
+    }
+
+    async fn check_rank_integrity(&self) -> CoreResult<RankIntegrityReport> {
+        let now_str = Utc::now().to_rfc3339();
+        let mut report = RankIntegrityReport::default();
+
+        let counts = sqlx::query(
+            "SELECT COUNT(1) AS total,
+                    COALESCE(SUM(CASE WHEN revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE 0 END), 0) AS active
+             FROM player_ranks",
+        )
+        .bind(&now_str)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_err)?;
+        report.total_assignments = counts.get::<i64, _>("total") as u64;
+        report.active_assignments = counts.get::<i64, _>("active") as u64;
+
+        let holders = sqlx::query(
+            "SELECT rank_id, COUNT(1) AS cnt FROM player_ranks
+             WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+             GROUP BY rank_id ORDER BY rank_id",
+        )
+        .bind(&now_str)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        report.active_rank_holders = holders
+            .iter()
+            .map(|r| (r.get::<String, _>("rank_id"), r.get::<i64, _>("cnt") as u64))
+            .collect();
+
+        let dups = sqlx::query(
+            "SELECT account_id, rank_id, scope_server_id, COUNT(1) AS cnt FROM player_ranks
+             WHERE revoked_at IS NULL
+             GROUP BY account_id, rank_id, COALESCE(scope_server_id, '') HAVING COUNT(1) > 1",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        for r in dups {
+            let scope: Option<String> = r.get("scope_server_id");
+            report.issues.push(RankIntegrityIssue {
+                kind: RankIntegrityIssueKind::DuplicateActiveAssignment,
+                account_id: Some(parse_uuid(r.get("account_id"))?),
+                rank_id: Some(r.get("rank_id")),
+                scope_server_id: scope.clone(),
+                detail: format!(
+                    "{} active assignments for the same account, rank and scope ({})",
+                    r.get::<i64, _>("cnt"),
+                    scope.as_deref().unwrap_or("global")
+                ),
+            });
+        }
+
+        let stale = sqlx::query(
+            "SELECT account_id, rank_id, scope_server_id, expires_at FROM player_ranks
+             WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?",
+        )
+        .bind(&now_str)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        for r in stale {
+            report.issues.push(RankIntegrityIssue {
+                kind: RankIntegrityIssueKind::ExpiredNotClosed,
+                account_id: Some(parse_uuid(r.get("account_id"))?),
+                rank_id: Some(r.get("rank_id")),
+                scope_server_id: r.get("scope_server_id"),
+                detail: format!(
+                    "expired at {} but still open (harmless to authority, closed on next maintenance)",
+                    r.get::<String, _>("expires_at")
+                ),
+            });
+        }
+
+        let orphans = sqlx::query(
+            "SELECT pr.account_id, pr.rank_id, pr.scope_server_id FROM player_ranks pr
+             LEFT JOIN accounts a ON a.id = pr.account_id WHERE a.id IS NULL",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        for r in orphans {
+            report.issues.push(RankIntegrityIssue {
+                kind: RankIntegrityIssueKind::OrphanedAssignment,
+                account_id: Some(parse_uuid(r.get("account_id"))?),
+                rank_id: Some(r.get("rank_id")),
+                scope_server_id: r.get("scope_server_id"),
+                detail: "assignment references a missing account".into(),
+            });
+        }
+
+        let inverted = sqlx::query(
+            "SELECT account_id, rank_id, scope_server_id FROM player_ranks
+             WHERE expires_at IS NOT NULL AND expires_at <= granted_at",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        for r in inverted {
+            report.issues.push(RankIntegrityIssue {
+                kind: RankIntegrityIssueKind::InvertedLifetime,
+                account_id: Some(parse_uuid(r.get("account_id"))?),
+                rank_id: Some(r.get("rank_id")),
+                scope_server_id: r.get("scope_server_id"),
+                detail: "expires_at is not after granted_at".into(),
+            });
+        }
+
+        let ever_overseer: i64 = sqlx::query(
+            "SELECT COUNT(1) AS cnt FROM player_ranks WHERE rank_id = 'OVERSEER'",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_err)?
+        .get("cnt");
+        let marker = sqlx::query("SELECT 1 AS x FROM platform_state WHERE key = ?")
+            .bind(INITIAL_OVERSEER_MARKER_KEY)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_err)?;
+        if ever_overseer > 0 && marker.is_none() {
+            report.issues.push(RankIntegrityIssue {
+                kind: RankIntegrityIssueKind::BootstrapMarkerMissing,
+                account_id: None,
+                rank_id: Some("OVERSEER".into()),
+                scope_server_id: None,
+                detail: "OVERSEER assignments exist but the bootstrap claim is not recorded;                          the web bootstrap could reopen if they are revoked"
+                    .into(),
+            });
+        }
+        Ok(report)
     }
 
     async fn list_rank_audit(

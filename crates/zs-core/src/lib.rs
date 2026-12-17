@@ -13,7 +13,9 @@ pub use content::{
     WeaponDefinition, ZombieArchetypeDef, ZombieTacticalRole,
 };
 pub use error::{CoreError, CoreResult};
-pub use security::{NonceReplayGuard, TokenBucket};
+pub use security::{
+    validate_new_username, validate_password_len, NonceReplayGuard, TokenBucket, MAX_PASSWORD_LEN,
+};
 pub use types::{
     AccountId, AuthorityTier, DamageType, PermissionEffect, RankId, ServerId, SessionId, Vec3,
 };

@@ -1,6 +1,6 @@
 use crate::models::{
-    AccountRecord, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord, PunishmentType,
-    ServerInstanceRecord,
+    AccountRecord, BootstrapState, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord,
+    PunishmentType, RankIntegrityReport, RankScopeFilter, ServerInstanceRecord,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -48,10 +48,16 @@ pub trait PlatformStore: Send + Sync {
     ) -> CoreResult<Option<AccountId>>;
     async fn revoke_session(&self, session_id: SessionId) -> CoreResult<()>;
 
-    async fn list_player_ranks(
-        &self,
-        account_id: AccountId,
-    ) -> CoreResult<Vec<PlayerRankAssignment>>;
+    async fn list_player_ranks(&self, account_id: AccountId)
+        -> CoreResult<Vec<PlayerRankAssignment>>;
+
+    /// Grants `rank_id` to an account.
+    ///
+    /// At most one assignment per (account, rank, scope) can be active. Granting a rank the
+    /// account already holds in that scope fails with [`zs_core::CoreError::Conflict`] rather
+    /// than creating a second row; revoke first to change a lifetime. Assignments that have
+    /// expired are closed (and audited) as part of the grant, so an expired temporary rank never
+    /// blocks a fresh grant. The grant, any closures and the audit rows commit atomically.
     async fn grant_rank(
         &self,
         target_account_id: AccountId,
@@ -61,13 +67,59 @@ pub trait PlatformStore: Send + Sync {
         expires_at: Option<DateTime<Utc>>,
         scope_server_id: Option<&str>,
     ) -> CoreResult<PlayerRankAssignment>;
+
+    /// Revokes every active assignment of `rank_id` matching `scope`. Returns how many were
+    /// closed. Each closed assignment gets its own audit row carrying its real scope.
+    async fn revoke_rank_scoped(
+        &self,
+        target_account_id: AccountId,
+        rank_id: &str,
+        scope: &RankScopeFilter,
+        revoked_by: Option<AccountId>,
+        reason: &str,
+    ) -> CoreResult<u64>;
+
+    /// Revokes the rank in every scope. Prefer [`PlatformStore::revoke_rank_scoped`].
     async fn revoke_rank(
         &self,
         target_account_id: AccountId,
         rank_id: &str,
         revoked_by: Option<AccountId>,
         reason: &str,
-    ) -> CoreResult<u64>;
+    ) -> CoreResult<u64> {
+        self.revoke_rank_scoped(
+            target_account_id,
+            rank_id,
+            &RankScopeFilter::Any,
+            revoked_by,
+            reason,
+        )
+        .await
+    }
+
+    /// Closes every assignment past its expiry (sets `revoked_at = expires_at` and writes an
+    /// `expire` audit row). Idempotent. Returns the number closed.
+    async fn expire_stale_ranks(&self) -> CoreResult<u64>;
+
+    /// Atomically creates the first administrative account.
+    ///
+    /// In a single transaction this (1) claims the one-time bootstrap marker, (2) verifies no
+    /// account holds `overseer_rank_id`, (3) creates the account with its default rank, and
+    /// (4) grants `overseer_rank_id`, auditing both grants. Concurrent callers cannot both
+    /// succeed, and a failure at any step leaves no account, rank or marker behind.
+    async fn claim_initial_overseer(
+        &self,
+        username: &str,
+        password_hash: &str,
+        default_rank_id: &str,
+        overseer_rank_id: &str,
+    ) -> CoreResult<AccountRecord>;
+
+    async fn bootstrap_state(&self, overseer_rank_id: &str) -> CoreResult<BootstrapState>;
+
+    /// Read-only consistency scan over rank assignments and the bootstrap marker.
+    async fn check_rank_integrity(&self) -> CoreResult<RankIntegrityReport>;
+
     async fn list_rank_audit(
         &self,
         target_account_id: AccountId,
