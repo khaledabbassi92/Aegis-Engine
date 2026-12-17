@@ -17,7 +17,7 @@ Assignments are direct persisted records. An assignment has an account, rank, sc
 - **Inherited** ranks are resolved from the configured hierarchy at evaluation time. They are not copied into the assignment table.
 - **Effective permissions** are evaluated from active direct assignments, their inherited ranks, server scope, expiry, and configured allow/deny rules.
 
-The rank hierarchy in `config/content/ranks.toml` remains authoritative. Its identities, priorities, inheritance, and permission rules are not replaced by a generic administrator role.
+The rank hierarchy in `config/content/ranks.toml` remains authoritative. Its identities, priorities, inheritance, and permission rules are not replaced by a generic administrator role. Rank-management permission and hierarchy checks are evaluated against the target server for server-scoped changes. Global grants, global revocations, and all-scope revocations require authority that is active globally; a role that exists only on one shard cannot change global or other-shard assignments.
 
 ## Rank command permissions
 
@@ -31,13 +31,16 @@ The rank hierarchy in `config/content/ranks.toml` remains authoritative. Its ide
 
 Rank grant and revoke operations retain hierarchy checks. An actor cannot manage a staff rank at or above their own highest active staff priority.
 
-### Rank inspection
+### Rank grant and inspection
+
+`/rank grant <username> <RANK_ID> [duration] [global|<server-id>] [reason] --confirm` creates one direct assignment. Omitting the scope creates a global assignment. The actor's `admin.rank.grant` permission and staff-priority check are evaluated in the requested scope.
+
 
 `/rank inspect <username>` reports the persisted assignment history separately from effective authority on the current server. The direct records show assignment IDs, scope, status, actor, grant time, expiry, and reason. The effective section labels each rank as direct or inherited.
 
 ### Rank revocation scope
 
-The legacy form `/rank revoke <username> <RANK_ID> [reason] --confirm` continues to revoke all active scopes for that rank.
+The legacy form `/rank revoke <username> <RANK_ID> [reason] --confirm` continues to revoke all active scopes for that rank and therefore requires globally-held authority.
 
 Use `--scope` to target a single scope:
 
