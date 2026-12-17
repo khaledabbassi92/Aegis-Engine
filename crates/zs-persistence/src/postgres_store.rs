@@ -52,11 +52,13 @@ impl PlatformStore for PostgresStore {
         Ok(())
     }
 
-    async fn create_account(
+    async fn claim_initial_overseer(
         &self,
         username: &str,
         password_hash: &str,
         default_rank_id: &str,
+        overseer_rank_id: &str,
+        reason: &str,
     ) -> CoreResult<AccountRecord> {
         let normalized = username.trim().to_ascii_lowercase();
         if normalized.len() < 3 || normalized.len() > 24 {
@@ -67,6 +69,26 @@ impl PlatformStore for PostgresStore {
         let id = Uuid::now_v7();
         let now = Utc::now();
         let mut tx = self.pool.begin().await.map_err(map_err)?;
+        // Lock the singleton bootstrap row so concurrent claims serialize across processes.
+        let lock = sqlx::query("SELECT lock_id FROM system_locks WHERE lock_id = 'authority-bootstrap' FOR UPDATE")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        if lock.is_none() {
+            return Err(CoreError::Persistence("authority bootstrap lock is missing".into()));
+        }
+        let existing: i64 = sqlx::query_scalar(
+            "SELECT COUNT(1) FROM player_ranks
+             WHERE rank_id = $1 AND scope_server_id IS NULL AND revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > NOW())",
+        )
+        .bind(overseer_rank_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(map_err)?;
+        if existing > 0 {
+            return Err(CoreError.Conflict("initial global OVERSEER has already been claimed".into()));
+        }
 
         let res = sqlx::query(
             "INSERT INTO accounts (id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at)
@@ -152,6 +174,32 @@ impl PlatformStore for PostgresStore {
         .await
         .map_err(map_err)?;
 
+        let overseer_assignment_id = Uuid::now_v7();
+        let overseer_audit_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
+             VALUES ($1, $2, $3, NULL, $4, $5, NULL, NULL, NULL)",
+        )
+        .bind(overseer_assignment_id)
+        .bind(id)
+        .bind(overseer_rank_id)
+        .bind(reason)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+        sqlx::query(
+            "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
+             VALUES ($1, $2, NULL, 'grant', $3, NULL, $4, $5)",
+        )
+        .bind(overseer_audit_id)
+        .bind(id)
+        .bind(overseer_rank_id)
+        .bind(reason)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
         tx.commit().await.map_err(map_err)?;
 
         Ok(AccountRecord {
