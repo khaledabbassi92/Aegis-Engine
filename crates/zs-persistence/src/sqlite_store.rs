@@ -516,27 +516,49 @@ impl PlatformStore for SqliteStore {
         let actor_str = revoked_by.map(|u| u.to_string());
 
         let mut tx = self.pool.begin().await.map_err(map_err)?;
+        let locked = sqlx::query("UPDATE accounts SET is_disabled = is_disabled WHERE id = ?")
+            .bind(target_account_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        if locked.rows_affected() == 0 {
+            return Err(CoreError::NotFound("target account not found".into()));
+        }
+        let scopes: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT DISTINCT scope_server_id FROM player_ranks
+             WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL
+               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))",
+        )
+        .bind(target_account_id.to_string())
+        .bind(rank_id)
+        .bind(&now_str)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_err)?;
 
         let res = sqlx::query(
-            "UPDATE player_ranks SET revoked_at = ? WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL",
+            "UPDATE player_ranks SET revoked_at = ?
+             WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL
+               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))",
         )
         .bind(&now_str)
         .bind(target_account_id.to_string())
         .bind(rank_id)
+        .bind(&now_str)
         .execute(&mut *tx)
         .await
         .map_err(map_err)?;
-
         let count = res.rows_affected();
-        if count > 0 {
+        for scope in scopes {
             sqlx::query(
                 "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
-                 VALUES (?, ?, ?, 'revoke', ?, NULL, ?, ?)",
+                 VALUES (?, ?, ?, 'revoke', ?, ?, ?, ?)",
             )
             .bind(Uuid::now_v7().to_string())
             .bind(target_account_id.to_string())
             .bind(&actor_str)
             .bind(rank_id)
+            .bind(scope)
             .bind(reason)
             .bind(&now_str)
             .execute(&mut *tx)
