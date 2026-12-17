@@ -69,4 +69,23 @@ mod tests {
             prev = xp;
         }
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn xp_curve_monotonic_and_consistent(xp in 0u64..5_000_000u64) {
+                let curve = XpCurve::from_config(&GameplayConfig::default());
+                let (lvl, into_lvl, needed) = curve.level_progress(xp);
+                prop_assert!(lvl >= 1 && lvl <= curve.max_level);
+                if lvl < curve.max_level {
+                    prop_assert!(into_lvl < needed || needed == 0);
+                    prop_assert!(xp >= curve.total_xp_for_level(lvl));
+                    prop_assert!(xp < curve.total_xp_for_level(lvl + 1));
+                }
+            }
+        }
+    }
 }

@@ -1,13 +1,33 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing_subscriber::EnvFilter;
 use zs_core::{ContentPack, ServerConfig};
 use zs_network::{build_router, spawn_quic_listener, GameServerHost};
 use zs_persistence::open_store;
 
+mod demo;
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("demo") {
+        let mut custom_db = None;
+        let mut i = 2;
+        while i < args.len() {
+            if args[i] == "--db" {
+                if let Some(p) = args.get(i + 1) {
+                    custom_db = Some(PathBuf::from(p));
+                    i += 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        return Ok(demo::run_demo(custom_db).await);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -104,5 +124,5 @@ async fn main() -> anyhow::Result<()> {
     let _ = sim_handle.await;
     let _ = server_task.await;
     tracing::info!("Aegis Quarantine Server stopped cleanly.");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

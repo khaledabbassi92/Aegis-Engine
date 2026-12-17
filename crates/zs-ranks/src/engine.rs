@@ -47,6 +47,64 @@ impl RankRegistry {
         &self.synergies
     }
 
+    /// Enforces `min_level_requirement` before assigning a rank to a player.
+    pub fn check_assignment_eligibility(&self, rank_id: &str, player_level: u32) -> CoreResult<()> {
+        let def = self
+            .ranks
+            .get(rank_id)
+            .ok_or_else(|| CoreError::NotFound(format!("unknown rank `{rank_id}`")))?;
+        if let Some(req) = def.min_level_requirement {
+            if player_level < req {
+                return Err(CoreError::Validation(format!(
+                    "rank `{}` requires level {} (player is level {})",
+                    def.id, req, player_level
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the actor's highest active staff priority, if they hold any active Staff role.
+    pub fn highest_staff_priority(
+        &self,
+        assignments: &[PlayerRankAssignment],
+        now: DateTime<Utc>,
+        server_id: &str,
+    ) -> Option<i32> {
+        self.expand_active_ranks(assignments, now, server_id)
+            .into_iter()
+            .filter(|r| r.authority_tier == AuthorityTier::Staff)
+            .map(|r| r.priority)
+            .max()
+    }
+
+    /// Prevents staff privilege escalation: an actor cannot grant or revoke a Staff role
+    /// at or above their own highest active Staff role priority.
+    pub fn can_actor_manage_rank(
+        &self,
+        actor_assignments: &[PlayerRankAssignment],
+        target_rank_id: &str,
+        now: DateTime<Utc>,
+        server_id: &str,
+    ) -> CoreResult<()> {
+        let target = self
+            .ranks
+            .get(target_rank_id)
+            .ok_or_else(|| CoreError::NotFound(format!("unknown rank `{target_rank_id}`")))?;
+        if target.authority_tier == AuthorityTier::Staff {
+            let actor_prio = self
+                .highest_staff_priority(actor_assignments, now, server_id)
+                .unwrap_or(0);
+            if target.priority >= actor_prio {
+                return Err(CoreError::Forbidden(format!(
+                    "staff.hierarchy.priority_gt_{}",
+                    target.priority
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Validates that inheritance links exist, form no cycles, and NEVER allow a
     /// PlayerIdentity rank to inherit from a Staff authority role.
     fn validate_inheritance_dag(&self) -> CoreResult<()> {
@@ -410,5 +468,209 @@ mod tests {
         assert!(!reg.has_permission(&assignments, "cosmetic.tag.bio_patron", later, "sector-01-alpha"));
         let later_view = reg.effective_identity(acct, &assignments, later, "sector-01-alpha");
         assert!(later_view.unlocked_synergies.is_empty());
+    }
+
+    #[test]
+    fn level_requirements_and_staff_hierarchy_enforced() {
+        let mut reg = sample_registry();
+        let director = RankDefinition {
+            id: "SITE-DIRECTOR".into(),
+            display_name: "Site Director".into(),
+            short_tag: "[SD]".into(),
+            color_hex: "#FB923C".into(),
+            badge: "director".into(),
+            authority_tier: AuthorityTier::Staff,
+            priority: 800,
+            inherits_from: vec!["WATCH-OFFICER".into()],
+            permissions: vec![RankPermissionRule {
+                node: "admin.rank.grant".into(),
+                effect: PermissionEffect::Allow,
+                scope_server_id: None,
+            }],
+            min_level_requirement: None,
+            description: String::new(),
+        };
+        let overseer = RankDefinition {
+            id: "OVERSEER".into(),
+            display_name: "Overseer".into(),
+            short_tag: "[OV]".into(),
+            color_hex: "#EF4444".into(),
+            badge: "overseer".into(),
+            authority_tier: AuthorityTier::Staff,
+            priority: 1000,
+            inherits_from: vec!["SITE-DIRECTOR".into()],
+            permissions: vec![RankPermissionRule {
+                node: "*".into(),
+                effect: PermissionEffect::Allow,
+                scope_server_id: None,
+            }],
+            min_level_requirement: None,
+            description: String::new(),
+        };
+        reg.ranks.insert(director.id.clone(), director);
+        reg.ranks.insert(overseer.id.clone(), overseer);
+
+        assert!(reg.check_assignment_eligibility("HAZMAT-VETERAN", 10).is_err());
+        assert!(reg.check_assignment_eligibility("HAZMAT-VETERAN", 25).is_ok());
+
+        let now = Utc::now();
+        let acct = Uuid::new_v4();
+        let dir_assign = vec![PlayerRankAssignment {
+            assignment_id: Uuid::new_v4(),
+            account_id: acct,
+            rank_id: "SITE-DIRECTOR".into(),
+            granted_by: None,
+            reason: "appointed".into(),
+            granted_at: now,
+            expires_at: None,
+            revoked_at: None,
+            scope_server_id: None,
+        }];
+
+        assert!(reg.can_actor_manage_rank(&dir_assign, "WATCH-OFFICER", now, "sector-01-alpha").is_ok());
+        assert!(reg.can_actor_manage_rank(&dir_assign, "BIO-PATRON", now, "sector-01-alpha").is_ok());
+        assert!(reg.can_actor_manage_rank(&dir_assign, "SITE-DIRECTOR", now, "sector-01-alpha").is_err());
+        assert!(reg.can_actor_manage_rank(&dir_assign, "OVERSEER", now, "sector-01-alpha").is_err());
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn deny_always_wins_at_equal_or_higher_priority(
+                allow_prio in 10i32..500i32,
+                deny_prio in 10i32..500i32,
+            ) {
+                let ranks = vec![
+                    RankDefinition {
+                        id: "R_ALLOW".into(),
+                        display_name: "Allow".into(),
+                        short_tag: "[A]".into(),
+                        color_hex: "#FFFFFF".into(),
+                        badge: "a".into(),
+                        authority_tier: AuthorityTier::PlayerIdentity,
+                        priority: allow_prio,
+                        inherits_from: vec![],
+                        permissions: vec![RankPermissionRule {
+                            node: "game.feature.test".into(),
+                            effect: PermissionEffect::Allow,
+                            scope_server_id: None,
+                        }],
+                        min_level_requirement: None,
+                        description: String::new(),
+                    },
+                    RankDefinition {
+                        id: "R_DENY".into(),
+                        display_name: "Deny".into(),
+                        short_tag: "[D]".into(),
+                        color_hex: "#FFFFFF".into(),
+                        badge: "d".into(),
+                        authority_tier: AuthorityTier::PlayerIdentity,
+                        priority: deny_prio,
+                        inherits_from: vec![],
+                        permissions: vec![RankPermissionRule {
+                            node: "game.feature.test".into(),
+                            effect: PermissionEffect::Deny,
+                            scope_server_id: None,
+                        }],
+                        min_level_requirement: None,
+                        description: String::new(),
+                    },
+                ];
+                let reg = RankRegistry::from_definitions(ranks, vec![]).unwrap();
+                let now = Utc::now();
+                let acct = Uuid::new_v4();
+                let assigns = vec![
+                    PlayerRankAssignment {
+                        assignment_id: Uuid::new_v4(),
+                        account_id: acct,
+                        rank_id: "R_ALLOW".into(),
+                        granted_by: None,
+                        reason: "a".into(),
+                        granted_at: now,
+                        expires_at: None,
+                        revoked_at: None,
+                        scope_server_id: None,
+                    },
+                    PlayerRankAssignment {
+                        assignment_id: Uuid::new_v4(),
+                        account_id: acct,
+                        rank_id: "R_DENY".into(),
+                        granted_by: None,
+                        reason: "d".into(),
+                        granted_at: now,
+                        expires_at: None,
+                        revoked_at: None,
+                        scope_server_id: None,
+                    },
+                ];
+
+                let allowed = reg.has_permission(&assigns, "game.feature.test", now, "s1");
+                if deny_prio >= allow_prio {
+                    prop_assert!(!allowed);
+                } else {
+                    prop_assert!(allowed);
+                }
+            }
+
+            #[test]
+            fn player_identity_never_gains_staff_permissions(
+                prio in 1i32..10000i32,
+                staff_node in prop_oneof![
+                    Just("mod.kick".to_string()),
+                    Just("mod.ban.perm".to_string()),
+                    Just("admin.rank.grant".to_string()),
+                    Just("server.shutdown".to_string()),
+                    Just("staff.override".to_string()),
+                    Just("infra.cluster".to_string()),
+                ],
+                attempted_grant in prop_oneof![
+                    Just("*".to_string()),
+                    Just("mod.*".to_string()),
+                    Just("admin.*".to_string()),
+                    Just("server.*".to_string()),
+                    Just("game.*".to_string()),
+                ],
+            ) {
+                let rank = RankDefinition {
+                    id: "PLAYER_TEST".into(),
+                    display_name: "Player Test".into(),
+                    short_tag: "[PT]".into(),
+                    color_hex: "#FFFFFF".into(),
+                    badge: "pt".into(),
+                    authority_tier: AuthorityTier::PlayerIdentity,
+                    priority: prio,
+                    inherits_from: vec![],
+                    permissions: vec![RankPermissionRule {
+                        node: attempted_grant.clone(),
+                        effect: PermissionEffect::Allow,
+                        scope_server_id: None,
+                    }],
+                    min_level_requirement: None,
+                    description: String::new(),
+                };
+                let res = RankRegistry::from_definitions(vec![rank], vec![]);
+                if attempted_grant == "game.*" {
+                    let reg = res.unwrap();
+                    let now = Utc::now();
+                    let assigns = vec![PlayerRankAssignment {
+                        assignment_id: Uuid::new_v4(),
+                        account_id: Uuid::new_v4(),
+                        rank_id: "PLAYER_TEST".into(),
+                        granted_by: None,
+                        reason: "t".into(),
+                        granted_at: now,
+                        expires_at: None,
+                        revoked_at: None,
+                        scope_server_id: None,
+                    }];
+                    prop_assert!(!reg.has_permission(&assigns, &staff_node, now, "s1"));
+                } else {
+                    prop_assert!(res.is_err());
+                }
+            }
+        }
     }
 }

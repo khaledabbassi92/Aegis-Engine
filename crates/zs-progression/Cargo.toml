@@ -10,3 +10,6 @@ serde = { workspace = true }
 uuid = { workspace = true }
 zs-core = { path = "../zs-core" }
 zs-ranks = { path = "../zs-ranks" }
+
+[dev-dependencies]
+proptest = { workspace = true }

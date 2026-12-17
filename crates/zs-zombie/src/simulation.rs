@@ -92,6 +92,7 @@ pub struct TickEvents {
     pub wave_completed: Option<(u32, f32, Vec<AccountId>)>,
     pub wave_started: Option<(u32, Option<String>, Vec<String>)>,
     pub player_deaths: Vec<AccountId>,
+    pub squad_wiped: bool,
 }
 
 pub struct ZombieWorld {
@@ -375,6 +376,7 @@ impl ZombieWorld {
             wave_completed: None,
             wave_started: None,
             player_deaths: Vec::new(),
+            squad_wiped: false,
         };
 
         let alive_positions: Vec<Vec3> = self
@@ -407,7 +409,18 @@ impl ZombieWorld {
                 self.tick_spawning(dt_secs, content);
                 self.tick_zombie_ai_and_attacks(dt_secs, &mut events.player_deaths);
 
-                if self.zombies.is_empty() && self.pending_spawn_queue.is_empty() {
+                if self.players.values().all(|p| !p.alive) {
+                    events.squad_wiped = true;
+                    self.zombies.clear();
+                    self.pending_spawn_queue.clear();
+                    self.active_event = None;
+                    self.phase = WavePhase::Intermission;
+                    self.phase_timer_secs = self.intermission_secs;
+                    for p in self.players.values_mut() {
+                        p.hp = p.max_hp;
+                        p.alive = true;
+                    }
+                } else if self.zombies.is_empty() && self.pending_spawn_queue.is_empty() {
                     let event_xp = self
                         .active_event
                         .as_ref()
@@ -439,7 +452,8 @@ impl ZombieWorld {
             .as_ref()
             .map(|e| e.spawn_rate_multiplier)
             .unwrap_or(1.0);
-        self.spawn_accumulator_secs += dt_secs * spawn_rate_mult;
+        self.spawn_accumulator_secs =
+            (self.spawn_accumulator_secs + dt_secs * spawn_rate_mult).min(2.5);
 
         let interval = 0.85f32;
         let mut rng = rand::thread_rng();
@@ -683,5 +697,40 @@ mod tests {
             &content,
         );
         assert!(matches!(spam, Err(CoreError::RateLimited(_))));
+    }
+
+    #[test]
+    fn flanking_coordinator_rally_camping_and_player_death() {
+        let content = load_test_content();
+        let mut world = ZombieWorld::new(DifficultyPreset::Hazard, 15, true);
+        let pid = Uuid::new_v4();
+        world.upsert_player(pid, "Frontliner".into(), 10);
+        world.phase = WavePhase::ActiveWave;
+        world.sim_time_ms = 5000;
+
+        let node_id = world
+            .spawn_zombie_by_id("SYNAPSE_NODE", Vec3::new(0.0, 0.0, 12.0), &content)
+            .unwrap();
+        let stalker_id = world
+            .spawn_zombie_by_id("STALKER", Vec3::new(1.0, 0.0, 12.0), &content)
+            .unwrap();
+
+        let mut died = false;
+        let mut rallied = false;
+        for _ in 0..40 {
+            let ev = world.step(0.5, &content);
+            if world.zombies.get(&stalker_id).map(|z| z.rallied).unwrap_or(false) {
+                rallied = true;
+            }
+            if !ev.player_deaths.is_empty() {
+                died = true;
+                assert!(ev.squad_wiped);
+                break;
+            }
+        }
+        assert!(world.zombies.get(&node_id).is_none() || rallied);
+        assert!(rallied, "STALKER should be rallied by nearby SYNAPSE_NODE");
+        assert!(died, "stationary player should eventually take lethal melee damage");
+        assert!(world.hive.telemetry.camping_index > 0.2);
     }
 }

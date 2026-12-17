@@ -401,14 +401,26 @@ impl CommandHandler for RankCmd {
                     .get(2)
                     .ok_or_else(|| CoreError::Validation("missing RANK_ID".into()))?;
 
+                let acct = resolve_target_account(ctx, target_name).await?;
+                let target_stats = ctx.store.get_progression(acct.id).await?;
+                let actor_assigns = if let Some(actor_id) = caller.account_id {
+                    Some(ctx.store.list_player_ranks(actor_id).await?)
+                } else {
+                    None
+                };
+
                 {
                     let reg = ctx.ranks.read().await;
-                    if reg.get(rank_id).is_none() {
-                        return Err(CoreError::NotFound(format!("unknown rank `{rank_id}`")));
+                    reg.check_assignment_eligibility(rank_id, target_stats.level)?;
+                    if let Some(ref assigns) = actor_assigns {
+                        reg.can_actor_manage_rank(
+                            assigns,
+                            rank_id,
+                            Utc::now(),
+                            ctx.server.server_id(),
+                        )?;
                     }
                 }
-
-                let acct = resolve_target_account(ctx, target_name).await?;
                 let expires_at = match parsed.args.get(3).map(String::as_str) {
                     None | Some("perm") | Some("permanent") => None,
                     Some(dur) => Some(Utc::now() + parse_duration_arg(dur)?),
@@ -465,6 +477,27 @@ impl CommandHandler for RankCmd {
                     "administrative revocation".to_string()
                 };
                 let acct = resolve_target_account(ctx, target_name).await?;
+                if caller.source != crate::engine::CommandSource::Console {
+                    let actor_id = caller.account_id.ok_or_else(|| {
+                        CoreError::Unauthorized("authenticated account required".into())
+                    })?;
+                    let actor_assigns = ctx.store.list_player_ranks(actor_id).await?;
+                    let reg = ctx.ranks.read().await;
+                    if !reg.has_permission(
+                        &actor_assigns,
+                        "admin.rank.revoke",
+                        Utc::now(),
+                        ctx.server.server_id(),
+                    ) {
+                        return Err(CoreError::Forbidden("admin.rank.revoke".into()));
+                    }
+                    reg.can_actor_manage_rank(
+                        &actor_assigns,
+                        rank_id,
+                        Utc::now(),
+                        ctx.server.server_id(),
+                    )?;
+                }
 
                 if parsed.dry_run {
                     return Ok(CommandOutput::dry_run(vec![format!(

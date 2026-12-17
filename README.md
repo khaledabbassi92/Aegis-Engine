@@ -65,6 +65,13 @@ cargo test --workspace
 ```bash
 cargo run -p zs-server
 ```
+
+### Run the Headless Gameplay & Permission Demonstration
+Executes **`OPERATION: LAST CONTAMINATION`** against an isolated temporary SQLite database (auto-cleaned on exit, or pass `--db <path>` to inspect the file afterwards):
+```bash
+cargo run -p zs-server -- demo
+```
+
 Default listeners:
 - **HTTP / WebSocket Gateway**: `http://0.0.0.0:8090`
   - `GET /health` — Server status & live tick/wave summary

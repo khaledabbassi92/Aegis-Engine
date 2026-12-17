@@ -50,6 +50,15 @@ async fn end_to_end_account_ranks_combat_and_moderation() {
         .unwrap();
     assert!(res.ok);
 
+    let res_vet_blocked = host
+        .run_console_command("/rank grant VanguardEcho HAZMAT-VETERAN perm global \"Veteran\"")
+        .await;
+    assert!(res_vet_blocked.is_err());
+
+    host.run_console_command("/xp setlevel VanguardEcho 26 --confirm")
+        .await
+        .unwrap();
+
     let res_vet = host
         .run_console_command("/rank grant VanguardEcho HAZMAT-VETERAN perm global \"Veteran\"")
         .await

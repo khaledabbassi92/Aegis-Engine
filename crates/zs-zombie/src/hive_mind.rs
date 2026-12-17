@@ -44,7 +44,7 @@ impl SquadTelemetry {
         }
         let n = positions.len() as f32;
         let centroid = Vec3::new(sum.x / n, sum.y / n, sum.z / n);
-        let moved = centroid.distance_to(&self.last_centroid);
+        let moved = centroid.distance_to(&self.squad_centroid);
         self.last_centroid = self.squad_centroid;
         self.squad_centroid = centroid;
 

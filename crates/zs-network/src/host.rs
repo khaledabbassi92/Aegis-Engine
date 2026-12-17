@@ -87,6 +87,8 @@ struct GraceRecoveryEntry {
 }
 
 pub struct GameServerHost {
+    pub server_id: String,
+    pub display_name: String,
     pub config: RwLock<ServerConfig>,
     pub content: RwLock<ContentPack>,
     pub store: Arc<dyn PlatformStore>,
@@ -134,7 +136,11 @@ impl GameServerHost {
         let (broadcast_tx, _) = broadcast::channel(512);
         let (shutdown_tx, _) = watch::channel(false);
 
+        let server_id = config.server_id.clone();
+        let display_name = config.display_name.clone();
         Ok(Arc::new(Self {
+            server_id,
+            display_name,
             config: RwLock::new(config),
             content: RwLock::new(content),
             store,
@@ -766,12 +772,11 @@ impl GameServerHost {
 #[async_trait]
 impl ServerControlBridge for GameServerHost {
     fn server_id(&self) -> &str {
-        // Safe static/sync fallback via try_read; config.server_id is immutable at runtime
-        "sector-01-alpha"
+        &self.server_id
     }
 
     fn server_display_name(&self) -> &str {
-        "AEGIS QUARANTINE SHARD"
+        &self.display_name
     }
 
     async fn list_online_players(&self) -> Vec<OnlinePlayerSummary> {

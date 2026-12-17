@@ -9,3 +9,6 @@ chrono = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
 zs-core = { path = "../zs-core" }
+
+[dev-dependencies]
+proptest = { workspace = true }
