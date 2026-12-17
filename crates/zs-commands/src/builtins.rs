@@ -423,7 +423,7 @@ impl CommandHandler for RankCmd {
                 for assignment in &rows {
                     let status = if assignment.revoked_at.is_some() {
                         "REVOKED"
-                    } else if assignment.expires_at.map(|expires| expires <= now).unwrap_or(false) {
+                    } else if assignment.expires_at.as_ref().map(|expires| expires <= &now).unwrap_or(false) {
                         "EXPIRED"
                     } else {
                         "ACTIVE"
@@ -435,7 +435,7 @@ impl CommandHandler for RankCmd {
                         assignment.assignment_id,
                         assignment.scope_server_id.as_deref().unwrap_or("global"),
                         assignment.granted_at.to_rfc3339(),
-                        assignment.expires_at.map(|d| d.to_rfc3339()).unwrap_or_else(|| "never".into()),
+                        assignment.expires_at.as_ref().map(|d| d.to_rfc3339()).unwrap_or_else(|| "never".into()),
                         assignment.granted_by.map(|id| id.to_string()).unwrap_or_else(|| "system".into()),
                         assignment.reason
                     ));
