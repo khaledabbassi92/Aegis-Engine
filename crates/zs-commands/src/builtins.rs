@@ -516,15 +516,32 @@ impl CommandHandler for RankCmd {
             "revoke" => {
                 let target_name = parsed.args.get(1).ok_or_else(|| {
                     CoreError::Validation(
-                        "usage: /rank revoke <username> <RANK_ID> [reason]".into(),
+                        "usage: /rank revoke <username> <RANK_ID> [--scope global|<server-id>|all] [reason]".into(),
                     )
                 })?;
                 let rank_id = parsed
                     .args
                     .get(2)
                     .ok_or_else(|| CoreError::Validation("missing RANK_ID".into()))?;
-                let reason = if parsed.args.len() > 3 {
-                    parsed.args[3..].join(" ")
+                let mut scope_server: Option<&str> = None;
+                let mut all_scopes = true;
+                let mut reason_start = 3;
+                if parsed.args.get(3).map(String::as_str) == Some("--scope") {
+                    let scope = parsed.args.get(4).ok_or_else(|| {
+                        CoreError::Validation("expected global, all, or a server id after --scope".into())
+                    })?;
+                    match scope.as_str() {
+                        "all" => all_scopes = true,
+                        "global" => all_scopes = false,
+                        server_id => {
+                            all_scopes = false;
+                            scope_server = Some(server_id);
+                        }
+                    }
+                    reason_start = 5;
+                }
+                let reason = if parsed.args.len() > reason_start {
+                    parsed.args[reason_start..].join(" ")
                 } else {
                     "administrative revocation".to_string()
                 };
@@ -565,10 +582,17 @@ impl CommandHandler for RankCmd {
 
                 let count = ctx
                     .store
-                    .revoke_rank(acct.id, rank_id, caller.account_id, &reason)
+                    .revoke_rank(
+                        acct.id,
+                        rank_id,
+                        caller.account_id,
+                        &reason,
+                        scope_server,
+                        all_scopes,
+                    )
                     .await?;
                 Ok(CommandOutput::ok(vec![format!(
-                    "Revoked {count} active `{rank_id}` assignment(s) from `{}`.",
+                    "Revoked {count} active `{rank_id}` assignment(s) from `{}` (scope={}).",
                     acct.username
                 )]))
             }
