@@ -19,6 +19,16 @@ pub trait PlatformStore: Send + Sync {
         password_hash: &str,
         default_rank_id: &str,
     ) -> CoreResult<AccountRecord>;
+    /// Atomically creates the first global OVERSEER account and its initial authority.
+    /// The implementation must serialize claims across concurrent server processes.
+    async fn claim_initial_overseer(
+        &self,
+        username: &str,
+        password_hash: &str,
+        default_rank_id: &str,
+        overseer_rank_id: &str,
+        reason: &str,
+    ) -> CoreResult<AccountRecord>;
 
     async fn get_account_by_username(&self, username: &str) -> CoreResult<Option<AccountRecord>>;
     async fn get_account_by_id(&self, id: AccountId) -> CoreResult<Option<AccountRecord>>;
@@ -113,6 +123,7 @@ pub trait PlatformStore: Send + Sync {
     async fn list_accounts(&self, limit: i64) -> CoreResult<Vec<AccountRecord>>;
     async fn list_recent_command_audits(&self, limit: i64) -> CoreResult<Vec<CommandAuditRecord>>;
     async fn has_active_staff_role(&self, rank_id: &str) -> CoreResult<bool>;
+    async fn has_active_global_staff_role(&self, rank_id: &str) -> CoreResult<bool>;
 
     async fn log_command(&self, entry: &CommandAuditRecord) -> CoreResult<()>;
 
