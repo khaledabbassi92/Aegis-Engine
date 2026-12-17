@@ -80,6 +80,125 @@ impl PlatformStore for SqliteStore {
         Ok(())
     }
 
+    async fn create_account(
+        &self,
+        username: &str,
+        password_hash: &str,
+        default_rank_id: &str,
+    ) -> CoreResult<AccountRecord> {
+        let normalized = username.trim().to_ascii_lowercase();
+        if normalized.len() < 3 || normalized.len() > 24 {
+            return Err(CoreError::Validation(
+                "username must be 3..=24 characters".into(),
+            ));
+        }
+
+        let id = Uuid::now_v7();
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let id_str = id.to_string();
+
+        let mut tx = self.pool.begin().await.map_err(map_err)?;
+
+        let res = sqlx::query(
+            "INSERT INTO accounts (id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at)
+             VALUES (?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(&id_str)
+        .bind(username.trim())
+        .bind(&normalized)
+        .bind(password_hash)
+        .bind(&now_str)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await;
+
+        if let Err(e) = res {
+            let msg = e.to_string();
+            if msg.contains("UNIQUE") {
+                return Err(CoreError::Conflict("username is already registered".into()));
+            }
+            return Err(CoreError::Persistence(msg));
+        }
+
+        sqlx::query(
+            "INSERT INTO player_profiles (account_id, display_name, bio, preferred_title_rank_id, updated_at)
+             VALUES (?, ?, '', ?, ?)",
+        )
+        .bind(&id_str)
+        .bind(username.trim())
+        .bind(default_rank_id)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        sqlx::query(
+            "INSERT INTO player_progression (account_id, total_xp, level, kills, headshots, deaths, waves_survived, objectives_completed, damage_dealt, playtime_secs, updated_at)
+             VALUES (?, 0, 1, 0, 0, 0, 0, 0, 0, 0, ?)",
+        )
+        .bind(&id_str)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        let inv = PlayerInventoryFoundation::default_for(id, now);
+        let weapons_json = serde_json::to_string(&inv.unlocked_weapons)
+            .map_err(|e| CoreError::Internal(e.to_string()))?;
+        sqlx::query(
+            "INSERT INTO player_inventory (account_id, unlocked_weapons_json, equipped_primary, equipped_secondary, loadout_slots, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id_str)
+        .bind(&weapons_json)
+        .bind(&inv.equipped_primary)
+        .bind(&inv.equipped_secondary)
+        .bind(inv.loadout_slots as i64)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        let assignment_id = Uuid::now_v7().to_string();
+        let audit_id = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
+             VALUES (?, ?, ?, NULL, 'initial deployment clearance', ?, NULL, NULL, NULL)",
+        )
+        .bind(&assignment_id)
+        .bind(&id_str)
+        .bind(default_rank_id)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        sqlx::query(
+            "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
+             VALUES (?, ?, NULL, 'grant', ?, NULL, 'initial deployment clearance', ?)",
+        )
+        .bind(&audit_id)
+        .bind(&id_str)
+        .bind(default_rank_id)
+        .bind(&now_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_err)?;
+
+        tx.commit().await.map_err(map_err)?;
+
+        Ok(AccountRecord {
+            id,
+            username: username.trim().to_string(),
+            normalized_username: normalized,
+            password_hash: password_hash.to_string(),
+            is_disabled: false,
+            created_at: now,
+            last_seen_at: now,
+        })
+    }
+
     async fn claim_initial_overseer(
         &self,
         username: &str,
