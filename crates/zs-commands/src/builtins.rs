@@ -445,13 +445,14 @@ impl CommandHandler for RankCmd {
                         "ACTIVE"
                     };
                     lines.push(format!(
-                        "  [{}] {} | assignment={} | scope={} | granted={} | expires={} | actor={} | reason={}",
+                        "  [{}] {} | assignment={} | scope={} | granted={} | expires={} | revoked={} | actor={} | reason={}",
                         status,
                         assignment.rank_id,
                         assignment.assignment_id,
                         assignment.scope_server_id.as_deref().unwrap_or("global"),
                         assignment.granted_at.to_rfc3339(),
                         assignment.expires_at.as_ref().map(|d| d.to_rfc3339()).unwrap_or_else(|| "never".into()),
+                        assignment.revoked_at.as_ref().map(|d| d.to_rfc3339()).unwrap_or_else(|| "-".into()),
                         assignment.granted_by.map(|id| id.to_string()).unwrap_or_else(|| "system".into()),
                         assignment.reason
                     ));
