@@ -96,10 +96,15 @@ export default function App() {
         return;
       }
 
-      const admin = await fetchAdminOverview(activeToken);
-      setAdminOverview(admin);
+      try {
+        const admin = await fetchAdminOverview(activeToken);
+        setAdminOverview(admin);
+      } catch {
+        // A valid staff session can still lack the specific admin-inspection permission.
+        setAdminOverview(null);
+      }
     } catch {
-      // Clear stale authority data when a token expires or a server restart invalidates it.
+      // Clear stale identity and authority data when the session is invalidated.
       setOperator(null);
       setAdminOverview(null);
     }
