@@ -185,24 +185,17 @@ impl GameServerHost {
         username: &str,
         password: &str,
     ) -> CoreResult<(String, PlayerCard)> {
-        if self.store.has_active_staff_role("OVERSEER").await? {
-            return Err(CoreError::Forbidden(
-                "initial OVERSEER account has already been claimed".into(),
-            ));
-        }
         let pw_hash = hash_password(password)?;
+        // Account creation, default identity, global OVERSEER and its audit entries
+        // are committed atomically by the store's bootstrap transaction.
         let acct = self
             .store
-            .create_account(username, &pw_hash, "RECON-ASSET")
-            .await?;
-        self.store
-            .grant_rank(
-                acct.id,
+            .claim_initial_overseer(
+                username,
+                &pw_hash,
+                "RECON-ASSET",
                 "OVERSEER",
-                None,
                 "Initial command console bootstrap claim",
-                None,
-                None,
             )
             .await?;
         self.issue_login_session(acct.id, &acct.username).await
