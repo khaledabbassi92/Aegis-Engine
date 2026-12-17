@@ -120,8 +120,8 @@ export function evaluateRankPermission(
   });
 }
 
-export function fetchPlatformStatus(): Promise<PlatformStatusResponse> {
-  return apiRequest<PlatformStatusResponse>('/api/platform/status');
+export function fetchPlatformStatus(token?: string): Promise<PlatformStatusResponse> {
+  return apiRequest<PlatformStatusResponse>('/api/platform/status', { token });
 }
 
 export function runHeadlessDemo(token: string): Promise<DemoRunResponse> {
