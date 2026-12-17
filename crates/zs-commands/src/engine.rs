@@ -210,7 +210,7 @@ impl CommandEngine {
                 let assignments = store.list_player_ranks(actor_id).await?;
                 let reg = ranks.read().await;
                 if !reg.has_permission(&assignments, perm, Utc::now(), server.server_id()) {
-                    let _ = store
+                    store
                         .log_command(&CommandAuditRecord {
                             id: Uuid::now_v7(),
                             actor_account_id: caller.account_id,
@@ -222,7 +222,10 @@ impl CommandEngine {
                             outcome_summary: format!("FORBIDDEN: missing `{perm}`"),
                             created_at: Utc::now(),
                         })
-                        .await;
+                        .await
+                        .map_err(|error| CoreError::Persistence(format!(
+                            "failed to persist denied-command audit: {error}"
+                        )))?;
                     return Err(CoreError::Forbidden(perm.clone()));
                 }
             }
@@ -269,7 +272,7 @@ impl CommandEngine {
             Err(e) => (false, e.to_string()),
         };
 
-        let _ = store
+        if let Err(error) = store
             .log_command(&CommandAuditRecord {
                 id: Uuid::now_v7(),
                 actor_account_id: caller.account_id,
@@ -281,7 +284,12 @@ impl CommandEngine {
                 outcome_summary: summary,
                 created_at: Utc::now(),
             })
-            .await;
+            .await
+        {
+            return Err(CoreError::Persistence(format!(
+                "command outcome could not be audited; inspect server state before retrying: {error}"
+            )));
+        }
 
         result
     }
