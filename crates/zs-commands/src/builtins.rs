@@ -326,7 +326,7 @@ impl RankCmd {
                 name: "rank".into(),
                 aliases: vec!["ranks".into()],
                 category: CommandCategory::Ranks,
-                permission: Some("admin.rank.grant".into()),
+                permission: None,
                 usage: "/rank <list|inspect|grant|revoke|audit> ...".into(),
                 description: "Manage configurable multi-rank clearances and audit logs.".into(),
                 cooldown_secs: 1,
@@ -352,6 +352,30 @@ impl CommandHandler for RankCmd {
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_else(|| "list".into());
 
+        // Rank subcommands have distinct permissions; do not gate inspection/audit behind grant.
+        if caller.source != crate::engine::CommandSource::Console {
+            let required_permission = match sub.as_str() {
+                "list" | "inspect" => "mod.inspect",
+                "grant" => "admin.rank.grant",
+                "revoke" => "admin.rank.revoke",
+                "audit" => "admin.rank.audit",
+                _ => "admin.rank.grant",
+            };
+            let actor_id = caller.account_id.ok_or_else(|| {
+                CoreError::Unauthorized("authenticated account required".into())
+            })?;
+            let assignments = ctx.store.list_player_ranks(actor_id).await?;
+            let ranks = ctx.ranks.read().await;
+            if !ranks.has_permission(
+                &assignments,
+                required_permission,
+                Utc::now(),
+                ctx.server.server_id(),
+            ) {
+                return Err(CoreError::Forbidden(required_permission.into()));
+            }
+        }
+
         match sub.as_str() {
             "list" => {
                 let reg = ctx.ranks.read().await;
@@ -371,21 +395,49 @@ impl CommandHandler for RankCmd {
                     .ok_or_else(|| CoreError::Validation("usage: /rank inspect <username>".into()))?;
                 let acct = resolve_target_account(ctx, name).await?;
                 let rows = ctx.store.list_player_ranks(acct.id).await?;
-                let mut lines = vec![format!("Rank Assignments for {}:", acct.username)];
-                for r in rows {
-                    let status = if r.revoked_at.is_some() {
+                let now = Utc::now();
+                let server_id = ctx.server.server_id();
+                let mut lines = vec![format!("Authority Record: {} ({})", acct.username, acct.id)];
+                lines.push("Direct assignments (persistent records):".into());
+                if rows.is_empty() {
+                    lines.push("  None".into());
+                }
+                for assignment in &rows {
+                    let status = if assignment.revoked_at.is_some() {
                         "REVOKED"
-                    } else if r.expires_at.map(|e| e <= Utc::now()).unwrap_or(false) {
+                    } else if assignment.expires_at.map(|expires| expires <= now).unwrap_or(false) {
                         "EXPIRED"
                     } else {
                         "ACTIVE"
                     };
                     lines.push(format!(
-                        "  [{}] {} | scope={} | reason={}",
+                        "  [{}] {} | assignment={} | scope={} | granted={} | expires={} | actor={} | reason={}",
                         status,
-                        r.rank_id,
-                        r.scope_server_id.as_deref().unwrap_or("global"),
-                        r.reason
+                        assignment.rank_id,
+                        assignment.assignment_id,
+                        assignment.scope_server_id.as_deref().unwrap_or("global"),
+                        assignment.granted_at.to_rfc3339(),
+                        assignment.expires_at.map(|d| d.to_rfc3339()).unwrap_or_else(|| "never".into()),
+                        assignment.granted_by.map(|id| id.to_string()).unwrap_or_else(|| "system".into()),
+                        assignment.reason
+                    ));
+                }
+                let ranks = ctx.ranks.read().await;
+                let effective = ranks.expand_active_ranks(&rows, now, server_id);
+                lines.push(format!("Effective authority on {}:", server_id));
+                if effective.is_empty() {
+                    lines.push("  No active ranks".into());
+                }
+                for rank in effective {
+                    let direct = rows.iter().any(|assignment| {
+                        assignment.rank_id == rank.id && assignment.is_active_at(now, server_id)
+                    });
+                    lines.push(format!(
+                        "  [{}] {} | tier={:?} | priority={}",
+                        if direct { "DIRECT" } else { "INHERITED" },
+                        rank.id,
+                        rank.authority_tier,
+                        rank.priority
                     ));
                 }
                 Ok(CommandOutput::ok(lines))
@@ -529,10 +581,12 @@ impl CommandHandler for RankCmd {
                 let mut lines = vec![format!("Rank Audit History for {}:", acct.username)];
                 for e in entries {
                     lines.push(format!(
-                        "  {} | {:<6} | {} | reason={}",
+                        "  {} | {:<10} | {} | scope={} | actor={} | reason={}",
                         e.created_at.format("%Y-%m-%d %H:%M:%S"),
                         e.action,
                         e.rank_id,
+                        e.scope_server_id.as_deref().unwrap_or("global"),
+                        e.actor_account_id.map(|id| id.to_string()).unwrap_or_else(|| "system".into()),
                         e.reason
                     ));
                 }
