@@ -192,7 +192,25 @@ impl CommandHandler for StatsCmd {
         ctx: &CommandContext,
     ) -> CoreResult<CommandOutput> {
         let account = if let Some(name) = parsed.args.first() {
-            resolve_target_account(ctx, name).await?
+            let target = resolve_target_account(ctx, name).await?;
+            if caller.source != crate::engine::CommandSource::Console
+                && caller.account_id != Some(target.id)
+            {
+                let actor_id = caller.account_id.ok_or_else(|| {
+                    CoreError::Unauthorized("authenticated account required".into())
+                })?;
+                let assignments = ctx.store.list_player_ranks(actor_id).await?;
+                let ranks = ctx.ranks.read().await;
+                if !ranks.has_permission(
+                    &assignments,
+                    "mod.inspect",
+                    Utc::now(),
+                    ctx.server.server_id(),
+                ) {
+                    return Err(CoreError::Forbidden("mod.inspect".into()));
+                }
+            }
+            target
         } else if let Some(id) = caller.account_id {
             ctx.store
                 .get_account_by_id(id)
@@ -635,7 +653,7 @@ impl XpCmd {
                 name: "xp".into(),
                 aliases: vec!["givexp".into(), "setlevel".into()],
                 category: CommandCategory::Progression,
-                permission: Some("admin.xp.manage".into()),
+                permission: None,
                 usage: "/xp <grant|setlevel|multiplier> ...".into(),
                 description: "Adjust player XP, level, or global XP multiplier.".into(),
                 cooldown_secs: 1,
@@ -651,7 +669,7 @@ impl CommandHandler for XpCmd {
     }
     async fn execute(
         &self,
-        _caller: &CommandCaller,
+        caller: &CommandCaller,
         parsed: &ParsedCommand,
         ctx: &CommandContext,
     ) -> CoreResult<CommandOutput> {
@@ -662,6 +680,26 @@ impl CommandHandler for XpCmd {
                 CoreError::Validation("usage: /xp <grant|setlevel|multiplier> ...".into())
             })?
             .to_ascii_lowercase();
+        if caller.source != crate::engine::CommandSource::Console {
+            let required_permission = match sub.as_str() {
+                "setlevel" => "admin.level.set",
+                "grant" | "multiplier" => "admin.xp.manage",
+                _ => "admin.xp.manage",
+            };
+            let actor_id = caller.account_id.ok_or_else(|| {
+                CoreError::Unauthorized("authenticated account required".into())
+            })?;
+            let assignments = ctx.store.list_player_ranks(actor_id).await?;
+            let ranks = ctx.ranks.read().await;
+            if !ranks.has_permission(
+                &assignments,
+                required_permission,
+                Utc::now(),
+                ctx.server.server_id(),
+            ) {
+                return Err(CoreError::Forbidden(required_permission.into()));
+            }
+        }
 
         match sub.as_str() {
             "grant" => {
@@ -1478,7 +1516,7 @@ impl ServerCmd {
                 name: "server".into(),
                 aliases: vec!["srv".into()],
                 category: CommandCategory::Server,
-                permission: Some("server.info".into()),
+                permission: None,
                 usage: "/server <info|list|reload|shutdown>".into(),
                 description: "Inspect shard status, list network servers, reload config, or shut down.".into(),
                 cooldown_secs: 2,
@@ -1503,6 +1541,27 @@ impl CommandHandler for ServerCmd {
             .first()
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_else(|| "info".into());
+        if caller.source != crate::engine::CommandSource::Console {
+            let required_permission = match sub.as_str() {
+                "info" | "list" => "server.info",
+                "reload" => "server.reload",
+                "shutdown" => "server.restart",
+                _ => "server.info",
+            };
+            let actor_id = caller.account_id.ok_or_else(|| {
+                CoreError::Unauthorized("authenticated account required".into())
+            })?;
+            let assignments = ctx.store.list_player_ranks(actor_id).await?;
+            let ranks = ctx.ranks.read().await;
+            if !ranks.has_permission(
+                &assignments,
+                required_permission,
+                Utc::now(),
+                ctx.server.server_id(),
+            ) {
+                return Err(CoreError::Forbidden(required_permission.into()));
+            }
+        }
 
         match sub.as_str() {
             "info" => {
@@ -1535,15 +1594,6 @@ impl CommandHandler for ServerCmd {
                 Ok(CommandOutput::ok(lines))
             }
             "reload" => {
-                if caller.source != crate::engine::CommandSource::Console {
-                    if let Some(id) = caller.account_id {
-                        let ranks = ctx.store.list_player_ranks(id).await?;
-                        let reg = ctx.ranks.read().await;
-                        if !reg.has_permission(&ranks, "server.reload", Utc::now(), ctx.server.server_id()) {
-                            return Err(CoreError::Forbidden("server.reload".into()));
-                        }
-                    }
-                }
                 let msg = ctx.server.reload_content().await?;
                 Ok(CommandOutput::ok(vec![msg]))
             }
