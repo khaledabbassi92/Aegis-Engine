@@ -588,9 +588,10 @@ impl CommandHandler for RankCmd {
 
                 if parsed.dry_run {
                     return Ok(CommandOutput::dry_run(vec![format!(
-                        "DRY-RUN: Would revoke `{rank_id}` from `{}` (reason=\"{reason}\")",
-                        acct.username
-                    )]));
+                        "DRY-RUN: Would revoke `{rank_id}` from `{}` (scope={}, reason=\"{reason}\")",
+                        acct.username,
+                        if all_scopes { "all scopes" } else { scope_server.unwrap_or("global") }
+                    )]));;
                 }
                 if !parsed.confirm {
                     return Err(CoreError::Validation(
