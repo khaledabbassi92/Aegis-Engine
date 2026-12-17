@@ -1,0 +1,238 @@
+# ==============================================================================
+# AEGIS QUARANTINE — CONFIGURABLE MULTI-RANK & CLEARANCE DEFINITIONS
+# ==============================================================================
+# Player Identity Ranks (Supporter, Tactical Experience, Containment Designations)
+# are structurally isolated from Staff Authority Roles by the Privilege Firewall.
+# A PlayerIdentity rank can NEVER hold `mod.*`, `admin.*`, or `server.*` nodes.
+# ==============================================================================
+
+# --- PLAYER IDENTITY RANKS: SUPPORTER & LOGISTICS CLEARANCES ---
+
+[[player_identity_ranks]]
+id = "BIO-PATRON"
+display_name = "Bio-Containment Patron"
+short_tag = "[BP-1]"
+color_hex = "#38BDF8"
+badge = "biohazard-shield"
+authority_tier = "player_identity"
+priority = 100
+description = "Civilian logistics patron funding perimeter containment operations."
+permissions = [
+  { node = "cosmetic.tag.bio_patron", effect = "allow" },
+  { node = "cosmetic.badge.biohazard_shield", effect = "allow" },
+  { node = "queue.priority.tier1", effect = "allow" },
+  { node = "loadout.preset_slot.extra_1", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "BLACKSITE-UNDERWRITER"
+display_name = "Blacksite Underwriter"
+short_tag = "[BU-2]"
+color_hex = "#818CF8"
+badge = "classified-chevron"
+authority_tier = "player_identity"
+priority = 120
+inherits_from = ["BIO-PATRON"]
+description = "Clearance-II underwriter financing subterranean research sectors."
+permissions = [
+  { node = "cosmetic.tag.blacksite", effect = "allow" },
+  { node = "cosmetic.badge.classified_chevron", effect = "allow" },
+  { node = "queue.priority.tier2", effect = "allow" },
+  { node = "loadout.preset_slot.extra_2", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "OMEGA-SPONSOR"
+display_name = "Protocol Omega Sponsor"
+short_tag = "[Ω-3]"
+color_hex = "#F59E0B"
+badge = "omega-seal"
+authority_tier = "player_identity"
+priority = 140
+inherits_from = ["BLACKSITE-UNDERWRITER"]
+description = "Top-tier quarantine sponsor bearing the sealed Protocol Omega insignia."
+permissions = [
+  { node = "cosmetic.tag.omega_sponsor", effect = "allow" },
+  { node = "cosmetic.badge.omega_seal", effect = "allow" },
+  { node = "cosmetic.killfeed.amber_accent", effect = "allow" },
+  { node = "queue.priority.tier3", effect = "allow" },
+]
+
+# --- PLAYER IDENTITY RANKS: EXPERIENCE & TACTICAL DESIGNATIONS ---
+
+[[player_identity_ranks]]
+id = "RECON-ASSET"
+display_name = "Recon Asset"
+short_tag = "[RC-1]"
+color_hex = "#94A3B8"
+badge = "recon-reticle"
+authority_tier = "player_identity"
+priority = 10
+min_level_requirement = 1
+description = "Initial quarantine deployment clearance."
+permissions = [
+  { node = "game.chat.send", effect = "allow" },
+  { node = "game.command.who", effect = "allow" },
+  { node = "game.command.stats", effect = "allow" },
+  { node = "game.command.profile", effect = "allow" },
+  { node = "game.command.help", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "FIELD-OPERATIVE"
+display_name = "Field Operative"
+short_tag = "[OP-2]"
+color_hex = "#2DD4BF"
+badge = "field-wing"
+authority_tier = "player_identity"
+priority = 25
+min_level_requirement = 10
+inherits_from = ["RECON-ASSET"]
+description = "Verified survivor cleared for forward containment sweeps."
+permissions = [
+  { node = "cosmetic.tag.field_operative", effect = "allow" },
+  { node = "game.callout.ping_elite", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "HAZMAT-VETERAN"
+display_name = "Hazmat Veteran"
+short_tag = "[HZ-3]"
+color_hex = "#34D399"
+badge = "respirator-seal"
+authority_tier = "player_identity"
+priority = 45
+min_level_requirement = 25
+inherits_from = ["FIELD-OPERATIVE"]
+description = "Veteran decontamination specialist hardened in high-saturation zones."
+permissions = [
+  { node = "cosmetic.tag.hazmat_veteran", effect = "allow" },
+  { node = "cosmetic.badge.respirator_seal", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "BLACKWATCH-APEX"
+display_name = "Blackwatch Apex"
+short_tag = "[BW-4]"
+color_hex = "#F43F5E"
+badge = "apex-skull"
+authority_tier = "player_identity"
+priority = 70
+min_level_requirement = 50
+inherits_from = ["HAZMAT-VETERAN"]
+description = "Classified strike-unit designation for elite containment survivors."
+permissions = [
+  { node = "cosmetic.tag.blackwatch_apex", effect = "allow" },
+  { node = "cosmetic.badge.apex_skull", effect = "allow" },
+]
+
+[[player_identity_ranks]]
+id = "SECTOR-ZERO-SURVIVOR"
+display_name = "Sector-Zero Survivor"
+short_tag = "[S0]"
+color_hex = "#E2E8F0"
+badge = "sector-zero-plate"
+authority_tier = "player_identity"
+priority = 90
+description = "Exclusive designation awarded to operators who survived an Extinction breach."
+permissions = [
+  { node = "cosmetic.tag.sector_zero", effect = "allow" },
+  { node = "cosmetic.badge.sector_zero_plate", effect = "allow" },
+]
+
+# --- RANK SYNERGIES (PLAYER IDENTITY COMBINATIONS) ---
+
+[[rank_synergies]]
+id = "CONTAGION-SPECIALIST"
+display_name = "Contagion Specialist"
+short_tag = "[CS-X]"
+color_hex = "#22D3EE"
+required_ranks = ["HAZMAT-VETERAN", "BIO-PATRON"]
+cosmetic_loadout_tag = "decon-protocol-cyan"
+description = "Unlocked by holding both Hazmat Veteran and Bio-Containment Patron."
+
+[[rank_synergies]]
+id = "VANGUARD-CLASSIFIED"
+display_name = "Vanguard [CLASSIFIED]"
+short_tag = "[VC-0]"
+color_hex = "#F8FAFC"
+required_ranks = ["BLACKWATCH-APEX", "SECTOR-ZERO-SURVIVOR"]
+cosmetic_loadout_tag = "redacted-blackout-plate"
+description = "Unlocked by holding both Blackwatch Apex and Sector-Zero Survivor."
+
+# --- STAFF AUTHORITY ROLES (STRICTLY ISOLATED GOVERNANCE LAYER) ---
+
+[[staff_authority_roles]]
+id = "WATCH-OFFICER"
+display_name = "Watch Officer"
+short_tag = "[WO]"
+color_hex = "#60A5FA"
+badge = "watch-radar"
+authority_tier = "staff"
+priority = 500
+description = "Junior sector moderator authorized for triage, mutes, warnings, and kicks."
+permissions = [
+  { node = "mod.inspect", effect = "allow" },
+  { node = "mod.warn", effect = "allow" },
+  { node = "mod.mute", effect = "allow" },
+  { node = "mod.unmute", effect = "allow" },
+  { node = "mod.kick", effect = "allow" },
+  { node = "mod.history.read", effect = "allow" },
+  { node = "game.command.who", effect = "allow" },
+  { node = "game.command.help", effect = "allow" },
+]
+
+[[staff_authority_roles]]
+id = "SECTOR-WARDEN"
+display_name = "Sector Warden"
+short_tag = "[SW]"
+color_hex = "#A78BFA"
+badge = "warden-crest"
+authority_tier = "staff"
+priority = 650
+inherits_from = ["WATCH-OFFICER"]
+description = "Senior containment moderator managing temp-bans, wave events, and difficulty."
+permissions = [
+  { node = "mod.ban.temp", effect = "allow" },
+  { node = "admin.wave.control", effect = "allow" },
+  { node = "admin.difficulty.set", effect = "allow" },
+  { node = "admin.zombie.spawn", effect = "allow" },
+  { node = "admin.announce", effect = "allow" },
+]
+
+[[staff_authority_roles]]
+id = "SITE-DIRECTOR"
+display_name = "Site Director"
+short_tag = "[SD]"
+color_hex = "#FB923C"
+badge = "director-key"
+authority_tier = "staff"
+priority = 800
+inherits_from = ["SECTOR-WARDEN"]
+description = "Site administrator controlling permanent bans, rank grants, XP, and config."
+permissions = [
+  { node = "mod.ban.perm", effect = "allow" },
+  { node = "mod.unban", effect = "allow" },
+  { node = "admin.rank.grant", effect = "allow" },
+  { node = "admin.rank.revoke", effect = "allow" },
+  { node = "admin.rank.audit", effect = "allow" },
+  { node = "admin.xp.manage", effect = "allow" },
+  { node = "admin.level.set", effect = "allow" },
+  { node = "server.reload", effect = "allow" },
+  { node = "server.restart", effect = "allow" },
+  { node = "server.info", effect = "allow" },
+]
+
+[[staff_authority_roles]]
+id = "OVERSEER"
+display_name = "Overseer"
+short_tag = "[OV]"
+color_hex = "#EF4444"
+badge = "overseer-eye"
+authority_tier = "staff"
+priority = 1000
+inherits_from = ["SITE-DIRECTOR"]
+description = "Highest command authority across all containment shards."
+permissions = [
+  { node = "*", effect = "allow" },
+]

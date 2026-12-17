@@ -1,0 +1,37 @@
+server_id = "sector-01-alpha"
+display_name = "SECTOR-01 // CONTAINMENT ALPHA"
+region = "eu-west"
+mode = "outbreak_survival"
+map_name = "quarantine_yard_04"
+max_players = 32
+tick_rate_hz = 20
+reconnect_grace_secs = 90
+content_dir = "config/content"
+
+[database]
+backend = "sqlite"
+url = "sqlite://data/aegis_quarantine.db?mode=rwc"
+max_connections = 16
+
+[network]
+http_bind = "0.0.0.0:8090"
+quic_bind = "0.0.0.0:9000"
+token_secret_env = "AEGIS_TOKEN_SECRET"
+session_ttl_secs = 86400
+rate_limit_per_sec = 30.0
+rate_limit_burst = 60.0
+
+[gameplay]
+difficulty = "hazard"
+global_xp_multiplier = 1.0
+max_xp_multiplier_cap = 4.0
+xp_base = 120.0
+xp_exponent = 1.55
+xp_linear_step = 45.0
+headshot_xp_bonus = 25
+wave_completion_base_xp = 180
+objective_base_xp = 150
+anti_farm_window_secs = 60
+anti_farm_soft_cap_kills = 45
+intermission_secs = 15
+enable_hive_mind_adaptation = true

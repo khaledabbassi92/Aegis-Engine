@@ -1,0 +1,49 @@
+[[weapons]]
+id = "M9_SIDEARM"
+display_name = "M9 Tactical Sidearm"
+damage_type = "ballistic"
+base_damage = 28.0
+headshot_multiplier = 1.9
+fire_interval_ms = 220
+max_range = 38.0
+unlock_level = 1
+
+[[weapons]]
+id = "MK18_CARBINE"
+display_name = "MK18 Containment Carbine"
+damage_type = "ballistic"
+base_damage = 34.0
+headshot_multiplier = 1.85
+fire_interval_ms = 110
+max_range = 55.0
+unlock_level = 1
+
+[[weapons]]
+id = "M24_MARKSMAN"
+display_name = "M24 Recon Rifle"
+damage_type = "precision"
+base_damage = 95.0
+headshot_multiplier = 2.4
+fire_interval_ms = 650
+max_range = 95.0
+unlock_level = 5
+
+[[weapons]]
+id = "FRAG_LAUNCHER"
+display_name = "M320 Breacher Launcher"
+damage_type = "explosive"
+base_damage = 140.0
+headshot_multiplier = 1.1
+fire_interval_ms = 1100
+max_range = 45.0
+unlock_level = 8
+
+[[weapons]]
+id = "COMBAT_KNIFE"
+display_name = "K-Bar Containment Blade"
+damage_type = "melee"
+base_damage = 55.0
+headshot_multiplier = 1.5
+fire_interval_ms = 350
+max_range = 2.8
+unlock_level = 1

@@ -1,0 +1,32 @@
+base_budget = 90
+budget_per_wave = 55
+budget_per_player = 40
+max_concurrent_zombies = 120
+boss_wave_interval = 5
+
+[[events]]
+id = "BLACKOUT_SURGE"
+codename = "Power Grid Blackout"
+min_wave = 3
+weight = 30
+spawn_rate_multiplier = 1.25
+xp_multiplier = 1.30
+description = "Perimeter floodlights fail; Stalker packs surge from dark sectors."
+
+[[events]]
+id = "BIO_FOG"
+codename = "Contaminated Bio-Fog"
+min_wave = 4
+weight = 25
+spawn_rate_multiplier = 1.10
+xp_multiplier = 1.25
+description = "Dense spore aerosol masks Bile Casters and accelerates Synapse Nodes."
+
+[[events]]
+id = "ALPHA_HUNT"
+codename = "Alpha Specimen Hunt"
+min_wave = 5
+weight = 20
+spawn_rate_multiplier = 1.0
+xp_multiplier = 1.50
+description = "High-threat Specimen-09 Apex deployed ahead of normal schedule."

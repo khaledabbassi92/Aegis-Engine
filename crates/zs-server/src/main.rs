@@ -1,0 +1,108 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tracing_subscriber::EnvFilter;
+use zs_core::{ContentPack, ServerConfig};
+use zs_network::{build_router, spawn_quic_listener, GameServerHost};
+use zs_persistence::open_store;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")),
+        )
+        .init();
+
+    let config_path = std::env::var("AEGIS_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("config/server.toml"));
+
+    let config = if config_path.exists() {
+        ServerConfig::load_from_file(&config_path)?
+    } else {
+        tracing::warn!(
+            "config file {} not found; using defaults",
+            config_path.display()
+        );
+        ServerConfig::default()
+    };
+
+    let content = ContentPack::load_from_dir(&config.content_dir)?;
+    tracing::info!(
+        "loaded content pack: {} ranks, {} synergies, {} zombies, {} weapons",
+        content.ranks.len(),
+        content.synergies.len(),
+        content.zombies.len(),
+        content.weapons.len()
+    );
+
+    let store = open_store(&config.database).await?;
+    let host = GameServerHost::new(config.clone(), content, store)?;
+    host.publish_heartbeat().await?;
+
+    // Start QUIC multiplayer listener
+    let quic_addr: SocketAddr = config.network.quic_bind.parse()?;
+    spawn_quic_listener(quic_addr, host.clone()).await?;
+
+    // Start authoritative simulation tick loop
+    let sim_host = host.clone();
+    let sim_handle = tokio::spawn(async move {
+        sim_host.run_simulation_loop().await;
+    });
+
+    // Start Axum HTTP/WebSocket listener
+    let http_addr: SocketAddr = config.network.http_bind.parse()?;
+    let app = build_router(host.clone());
+    let listener = tokio::net::TcpListener::bind(http_addr).await?;
+    tracing::info!(
+        "HTTP/WebSocket control & gateway listening on http://{}",
+        listener.local_addr()?
+    );
+
+    let mut shutdown_rx = host.shutdown_tx.subscribe();
+    let server_task = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.changed().await;
+            })
+            .await
+    });
+
+    // Interactive console loop (reads commands from stdin if attached)
+    let console_host = host.clone();
+    tokio::spawn(async move {
+        let stdin = tokio::io::stdin();
+        let mut lines = BufReader::new(stdin).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match console_host.run_console_command(trimmed).await {
+                Ok(out) => {
+                    for l in out.lines {
+                        println!("{l}");
+                    }
+                }
+                Err(e) => eprintln!("[CONSOLE ERROR] {e}"),
+            }
+        }
+    });
+
+    // Wait for Ctrl+C or /server shutdown --confirm
+    let mut main_shutdown = host.shutdown_tx.subscribe();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {
+            tracing::info!("SIGINT received; shutting down gracefully");
+            let _ = host.shutdown_tx.send(true);
+        }
+        _ = main_shutdown.changed() => {}
+    }
+
+    let _ = sim_handle.await;
+    let _ = server_task.await;
+    tracing::info!("Aegis Quarantine Server stopped cleanly.");
+    Ok(())
+}

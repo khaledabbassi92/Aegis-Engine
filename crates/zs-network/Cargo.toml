@@ -1,0 +1,27 @@
+[package]
+name = "zs-network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
+prometheus = { workspace = true }
+quinn = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+zs-commands = { path = "../zs-commands" }
+zs-core = { path = "../zs-core" }
+zs-persistence = { path = "../zs-persistence" }
+zs-progression = { path = "../zs-progression" }
+zs-ranks = { path = "../zs-ranks" }
+zs-zombie = { path = "../zs-zombie" }

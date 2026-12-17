@@ -1,0 +1,6 @@
+{
+  "name": "Aegis Quarantine — Rust Multiplayer Zombie Server Platform",
+  "description": "Authoritative Rust multiplayer zombie survival server platform with multi-rank permissions, adaptive hive-mind AI, progression, and moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

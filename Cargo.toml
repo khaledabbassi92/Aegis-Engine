@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zs-core",
+    "crates/zs-ranks",
+    "crates/zs-persistence",
+    "crates/zs-progression",
+    "crates/zs-commands",
+    "crates/zs-zombie",
+    "crates/zs-network",
+    "crates/zs-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1.0"
+argon2 = "0.5"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws", "macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+prometheus = "0.13"
+quinn = "0.11"
+rand = "0.8"
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "migrate", "chrono", "uuid"] }
+thiserror = "2.0"
+tokio = { version = "1.42", features = ["full"] }
+toml = "0.8"
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1.11", features = ["v4", "v7", "serde"] }
