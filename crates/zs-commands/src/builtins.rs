@@ -1830,5 +1830,76 @@ mod tests {
             )
             .await;
         assert!(matches!(player_stats_denied, Err(CoreError::Forbidden(_))));
+
+        let regional_director = store
+            .create_account("RegionalDirector", &pw, "RECON-ASSET")
+            .await
+            .unwrap();
+        store
+            .grant_rank(
+                regional_director.id,
+                "SITE-DIRECTOR",
+                None,
+                "regional authority test",
+                None,
+                Some("sector-01-alpha"),
+            )
+            .await
+            .unwrap();
+        let regional_caller = CommandCaller {
+            account_id: Some(regional_director.id),
+            label: regional_director.username.clone(),
+            source: CommandSource::InGame,
+        };
+
+        let scoped_grant = engine
+            .dispatch(
+                &regional_caller,
+                "/rank grant SoldierOne WATCH-OFFICER perm sector-01-alpha scoped --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(scoped_grant.lines.first().unwrap().contains("Granted"));
+
+        let global_grant_denied = engine
+            .dispatch(
+                &regional_caller,
+                "/rank grant SoldierOne WATCH-OFFICER perm global --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(global_grant_denied, Err(CoreError::Forbidden(_))));
+
+        let all_scope_revoke_denied = engine
+            .dispatch(
+                &regional_caller,
+                "/rank revoke SoldierOne WATCH-OFFICER --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(all_scope_revoke_denied, Err(CoreError::Forbidden(_))));
+
+        let scoped_revoke = engine
+            .dispatch(
+                &regional_caller,
+                "/rank revoke SoldierOne WATCH-OFFICER --scope sector-01-alpha regional rotation --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(scoped_revoke.lines.first().unwrap().contains("scope=sector-01-alpha"));
     }
 }
