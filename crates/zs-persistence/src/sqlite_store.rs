@@ -632,6 +632,8 @@ impl PlatformStore for SqliteStore {
         rank_id: &str,
         revoked_by: Option<AccountId>,
         reason: &str,
+        scope_server_id: Option<&str>,
+        all_scopes: bool,
     ) -> CoreResult<u64> {
         let now_str = Utc::now().to_rfc3339();
         let actor_str = revoked_by.map(|u| u.to_string());
@@ -648,11 +650,14 @@ impl PlatformStore for SqliteStore {
         let scopes: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT DISTINCT scope_server_id FROM player_ranks
              WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL
-               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))",
+               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))
+               AND (? = 1 OR scope_server_id IS ?)",
         )
         .bind(target_account_id.to_string())
         .bind(rank_id)
         .bind(&now_str)
+        .bind(if all_scopes { 1i64 } else { 0i64 })
+        .bind(scope_server_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(map_err)?;
@@ -660,12 +665,15 @@ impl PlatformStore for SqliteStore {
         let res = sqlx::query(
             "UPDATE player_ranks SET revoked_at = ?
              WHERE account_id = ? AND rank_id = ? AND revoked_at IS NULL
-               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))",
+               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))
+               AND (? = 1 OR scope_server_id IS ?)",
         )
         .bind(&now_str)
         .bind(target_account_id.to_string())
         .bind(rank_id)
         .bind(&now_str)
+        .bind(if all_scopes { 1i64 } else { 0i64 })
+        .bind(scope_server_id)
         .execute(&mut *tx)
         .await
         .map_err(map_err)?;
