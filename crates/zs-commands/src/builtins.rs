@@ -1744,5 +1744,81 @@ mod tests {
             .unwrap();
         assert!(dry.dry_run);
         assert!(store.list_punishments(player.id, 10).await.unwrap().is_empty());
+
+        let officer = store
+            .create_account("WatchOfficer", &pw, "RECON-ASSET")
+            .await
+            .unwrap();
+        store
+            .grant_rank(officer.id, "WATCH-OFFICER", None, "test staff assignment", None, None)
+            .await
+            .unwrap();
+        let officer_caller = CommandCaller {
+            account_id: Some(officer.id),
+            label: officer.username.clone(),
+            source: CommandSource::InGame,
+        };
+
+        let inspected = engine
+            .dispatch(
+                &officer_caller,
+                "/rank inspect SoldierOne",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(inspected.lines.iter().any(|line| line.contains("Direct assignments")));
+        assert!(inspected.lines.iter().any(|line| line.contains("Effective authority")));
+
+        let grant_denied = engine
+            .dispatch(
+                &officer_caller,
+                "/rank grant SoldierOne WATCH-OFFICER",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(grant_denied, Err(CoreError::Forbidden(_))));
+
+        let shutdown_denied = engine
+            .dispatch(
+                &officer_caller,
+                "/server shutdown --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(shutdown_denied, Err(CoreError::Forbidden(_))));
+
+        let level_change_denied = engine
+            .dispatch(
+                &officer_caller,
+                "/xp setlevel SoldierOne 5 --confirm",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(level_change_denied, Err(CoreError::Forbidden(_))));
+
+        let player_stats_denied = engine
+            .dispatch(
+                &player_caller,
+                "/stats WatchOfficer",
+                store.clone(),
+                ranks.clone(),
+                prog.clone(),
+                bridge.clone(),
+            )
+            .await;
+        assert!(matches!(player_stats_denied, Err(CoreError::Forbidden(_))));
     }
 }
