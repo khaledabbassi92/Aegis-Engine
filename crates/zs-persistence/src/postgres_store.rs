@@ -12,6 +12,7 @@ use zs_progression::{PlayerInventoryFoundation, PlayerStats, XpSource};
 use zs_ranks::{PlayerRankAssignment, RankAuditEntry};
 
 const PG_MIGRATION_0001: &str = include_str!("../migrations_postgres/0001_init.sql");
+const PG_MIGRATION_0002: &str = include_str!("../migrations_postgres/0002_admin_integrity.sql");
 
 #[derive(Clone)]
 pub struct PostgresStore {
@@ -39,12 +40,14 @@ fn map_err(e: sqlx::Error) -> CoreError {
 #[async_trait]
 impl PlatformStore for PostgresStore {
     async fn migrate(&self) -> CoreResult<()> {
-        for stmt in PG_MIGRATION_0001.split(';') {
-            let trimmed = stmt.trim();
-            if trimmed.is_empty() {
-                continue;
+        for migration in [PG_MIGRATION_0001, PG_MIGRATION_0002] {
+            for stmt in migration.split(';') {
+                let trimmed = stmt.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                sqlx::query(trimmed).execute(&self.pool).await.map_err(map_err)?;
             }
-            sqlx::query(trimmed).execute(&self.pool).await.map_err(map_err)?;
         }
         Ok(())
     }
