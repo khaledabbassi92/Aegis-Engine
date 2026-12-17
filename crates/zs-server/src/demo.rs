@@ -539,6 +539,7 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         "/rank grant FieldVance BIO-PATRON 12h global \"Squad commendation\"",
     )
     .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1050)).await;
     let r8_revoke = exec_cmd(
         &host,
         &bridge,
@@ -553,6 +554,7 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         .player_ranks
         .iter()
         .any(|r| r.rank_id == "BIO-PATRON");
+    tokio::time::sleep(std::time::Duration::from_millis(1050)).await;
     let r9_escalation = exec_cmd(
         &host,
         &bridge,
@@ -804,16 +806,19 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         ),
     );
 
-    // Trigger stationary camping check explicitly across ticks until ADRENAL_BREACH triggers on Wave 3
+    // Trigger stationary camping check explicitly across ticks until intermission completes and Wave 3 auto-starts with ADRENAL_BREACH
     for _ in 0..40 {
         let content_guard = host.content.read().await;
         let mut w = host.world.write().await;
         w.zombies.clear();
         w.pending_spawn_queue.clear();
         w.step(0.5, &content_guard);
+        if w.wave_number >= 3 {
+            break;
+        }
     }
-    let (wave3, _) = host.force_start_next_wave().await.unwrap();
     let snap3 = host.world.read().await.snapshot();
+    let wave3 = snap3.wave_number;
     let camping_adapted = snap3
         .active_mutations
         .iter()
@@ -844,9 +849,19 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     let store2 = Arc::new(SqliteStore::connect(&db_url, 4).await.unwrap());
     let host2 = GameServerHost::new(cfg.clone(), content.clone(), store2.clone()).unwrap();
 
+    let (tx_stale, _rx_stale) = mpsc::channel::<ServerMessage>(4);
+    let ephemeral_token_rejected = host2
+        .authenticate_connection(&nyx_token, PROTOCOL_VERSION, tx_stale)
+        .await
+        .is_err();
+
+    let (fresh_token, _) = host2
+        .login_account("HazmatNyx", "Nyx#Pass2026")
+        .await
+        .unwrap();
     let (tx_re, _rx_re) = mpsc::channel::<ServerMessage>(16);
     let reconnect_res = host2
-        .authenticate_connection(&nyx_token, PROTOCOL_VERSION, tx_re)
+        .authenticate_connection(&fresh_token, PROTOCOL_VERSION, tx_re)
         .await;
     let post_restart_nyx = host2.build_player_card(nyx_id).await.unwrap();
     let kestrel_post_stats = store2.get_progression(kestrel_id).await.unwrap();
@@ -855,15 +870,16 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
 
     report.record(
         "PERSISTENCE",
-        "Session, ranks, synergies, XP, stats & audits survive full server restart",
-        reconnect_res.is_ok()
+        "Account auth, ranks, synergies, XP, stats & audits survive full server restart",
+        ephemeral_token_rejected
+            && reconnect_res.is_ok()
             && post_restart_nyx.identity.player_ranks.len() == pre_restart_nyx.identity.player_ranks.len()
             && post_restart_nyx.identity.unlocked_synergies == pre_restart_nyx.identity.unlocked_synergies
             && kestrel_post_stats.total_xp == kestrel_pre_stats.total_xp
             && !kestrel_punishments.is_empty()
             && rank_audit.len() >= 2,
         format!(
-            "reconnect_ok={}, nyx_ranks={}, kestrel_xp={}, punishments={}, rank_audits={}",
+            "ephemeral_key_rotated={ephemeral_token_rejected}, relogin_connect_ok={}, nyx_ranks={}, kestrel_xp={}, punishments={}, rank_audits={}",
             reconnect_res.is_ok(),
             post_restart_nyx.identity.player_ranks.len(),
             kestrel_post_stats.total_xp,

@@ -180,6 +180,52 @@ impl GameServerHost {
         self.issue_login_session(acct.id, &acct.username).await
     }
 
+    pub async fn register_overseer_bootstrap(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> CoreResult<(String, PlayerCard)> {
+        if self.store.has_active_staff_role("OVERSEER").await? {
+            return Err(CoreError::Forbidden(
+                "initial OVERSEER account has already been claimed".into(),
+            ));
+        }
+        let pw_hash = hash_password(password)?;
+        let acct = self
+            .store
+            .create_account(username, &pw_hash, "RECON-ASSET")
+            .await?;
+        self.store
+            .grant_rank(
+                acct.id,
+                "OVERSEER",
+                None,
+                "Initial command console bootstrap claim",
+                None,
+                None,
+            )
+            .await?;
+        self.issue_login_session(acct.id, &acct.username).await
+    }
+
+    pub async fn verify_bearer_session(&self, token: &str) -> CoreResult<(AccountId, String)> {
+        let claims = self.tokens.verify_session_token(token)?;
+        let token_hash = sha256_hex(token);
+        let valid_acct = self.store.is_session_valid(&token_hash, Utc::now()).await?;
+        if valid_acct != Some(claims.account_id) {
+            return Err(CoreError::Unauthorized("session revoked or expired".into()));
+        }
+        let acct = self
+            .store
+            .get_account_by_id(claims.account_id)
+            .await?
+            .ok_or_else(|| CoreError::Unauthorized("account not found".into()))?;
+        if acct.is_disabled {
+            return Err(CoreError::Forbidden("account disabled".into()));
+        }
+        Ok((acct.id, acct.username))
+    }
+
     pub async fn login_account(
         &self,
         username: &str,

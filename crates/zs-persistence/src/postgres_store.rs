@@ -703,6 +703,68 @@ impl PlatformStore for PostgresStore {
             .collect())
     }
 
+    async fn list_accounts(&self, limit: i64) -> CoreResult<Vec<AccountRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, username, normalized_username, password_hash, is_disabled, created_at, last_seen_at
+             FROM accounts ORDER BY created_at DESC LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| AccountRecord {
+                id: r.get("id"),
+                username: r.get("username"),
+                normalized_username: r.get("normalized_username"),
+                password_hash: r.get("password_hash"),
+                is_disabled: r.get("is_disabled"),
+                created_at: r.get("created_at"),
+                last_seen_at: r.get("last_seen_at"),
+            })
+            .collect())
+    }
+
+    async fn list_recent_command_audits(&self, limit: i64) -> CoreResult<Vec<CommandAuditRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, actor_account_id, actor_label, source, server_id, raw_command, succeeded, outcome_summary, created_at
+             FROM command_audit_log ORDER BY created_at DESC LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_err)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| CommandAuditRecord {
+                id: r.get("id"),
+                actor_account_id: r.get("actor_account_id"),
+                actor_label: r.get("actor_label"),
+                source: r.get("source"),
+                server_id: r.get("server_id"),
+                raw_command: r.get("raw_command"),
+                succeeded: r.get("succeeded"),
+                outcome_summary: r.get("outcome_summary"),
+                created_at: r.get("created_at"),
+            })
+            .collect())
+    }
+
+    async fn has_active_staff_role(&self, rank_id: &str) -> CoreResult<bool> {
+        let now = Utc::now();
+        let row = sqlx::query(
+            "SELECT COUNT(1) AS cnt FROM player_ranks
+             WHERE rank_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)",
+        )
+        .bind(rank_id)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_err)?;
+        Ok(row.get::<i64, _>("cnt") > 0)
+    }
+
     async fn log_command(&self, entry: &CommandAuditRecord) -> CoreResult<()> {
         sqlx::query(
             "INSERT INTO command_audit_log (id, actor_account_id, actor_label, source, server_id, raw_command, succeeded, outcome_summary, created_at)

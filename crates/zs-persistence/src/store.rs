@@ -110,6 +110,10 @@ pub trait PlatformStore: Send + Sync {
         limit: i64,
     ) -> CoreResult<Vec<PunishmentRecord>>;
 
+    async fn list_accounts(&self, limit: i64) -> CoreResult<Vec<AccountRecord>>;
+    async fn list_recent_command_audits(&self, limit: i64) -> CoreResult<Vec<CommandAuditRecord>>;
+    async fn has_active_staff_role(&self, rank_id: &str) -> CoreResult<bool>;
+
     async fn log_command(&self, entry: &CommandAuditRecord) -> CoreResult<()>;
 
     async fn upsert_server_instance(&self, record: &ServerInstanceRecord) -> CoreResult<()>;

@@ -94,9 +94,18 @@ async fn end_to_end_account_ranks_combat_and_moderation() {
     let aim = zpos.normalized();
 
     // Level 1 player cannot fire Level 5 M24_MARKSMAN
+    let (rookie_tok, _) = host
+        .register_account("RookieLocked", "ContainMent#2026")
+        .await
+        .unwrap();
+    let (rtx, _rrx) = mpsc::channel::<ServerMessage>(16);
+    let (rookie_id, _) = host
+        .authenticate_connection(&rookie_tok, PROTOCOL_VERSION, rtx)
+        .await
+        .unwrap();
     let locked_shot = host
         .handle_client_message(
-            pid,
+            rookie_id,
             ClientMessage::FireIntent {
                 weapon_id: "M24_MARKSMAN".into(),
                 aim_dir: aim,
