@@ -1261,11 +1261,24 @@ mod tests {
             .await
             .unwrap();
 
-        let revoked = store
-            .revoke_rank(account.id, "WATCH-OFFICER", None, "rotation")
+        let scoped_revocation = store
+            .revoke_rank(
+                account.id,
+                "WATCH-OFFICER",
+                None,
+                "remove sector alpha clearance",
+                Some("sector-alpha"),
+                false,
+            )
             .await
             .unwrap();
-        assert_eq!(revoked, 3);
+        assert_eq!(scoped_revocation, 1);
+
+        let remaining_revocations = store
+            .revoke_rank(account.id, "WATCH-OFFICER", None, "full rotation", None, true)
+            .await
+            .unwrap();
+        assert_eq!(remaining_revocations, 2);
 
         let audit = store.list_rank_audit(account.id, 20).await.unwrap();
         let revocations: Vec<_> = audit.iter().filter(|entry| entry.action == "revoke").collect();
