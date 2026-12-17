@@ -477,8 +477,29 @@ impl PlatformStore for PostgresStore {
     ) -> CoreResult<u64> {
         let now = Utc::now();
         let mut tx = self.pool.begin().await.map_err(map_err)?;
+        let locked: Option<Uuid> = sqlx::query_scalar("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(target_account_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        if locked.is_none() {
+            return Err(CoreError::NotFound("target account not found".into()));
+        }
+        let scopes: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT DISTINCT scope_server_id FROM player_ranks
+             WHERE account_id = $1 AND rank_id = $2 AND revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > $3)",
+        )
+        .bind(target_account_id)
+        .bind(rank_id)
+        .bind(now)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_err)?;
         let res = sqlx::query(
-            "UPDATE player_ranks SET revoked_at = $1 WHERE account_id = $2 AND rank_id = $3 AND revoked_at IS NULL",
+            "UPDATE player_ranks SET revoked_at = $1
+             WHERE account_id = $2 AND rank_id = $3 AND revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > $1)",
         )
         .bind(now)
         .bind(target_account_id)
@@ -487,15 +508,16 @@ impl PlatformStore for PostgresStore {
         .await
         .map_err(map_err)?;
         let count = res.rows_affected();
-        if count > 0 {
+        for scope in scopes {
             sqlx::query(
                 "INSERT INTO rank_audit_log (id, target_account_id, actor_account_id, action, rank_id, scope_server_id, reason, created_at)
-                 VALUES ($1, $2, $3, 'revoke', $4, NULL, $5, $6)",
+                 VALUES ($1, $2, $3, 'revoke', $4, $5, $6, $7)",
             )
             .bind(Uuid::now_v7())
             .bind(target_account_id)
             .bind(revoked_by)
             .bind(rank_id)
+            .bind(scope)
             .bind(reason)
             .bind(now)
             .execute(&mut *tx)
