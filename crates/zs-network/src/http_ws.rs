@@ -39,6 +39,11 @@ pub struct EvaluateRankPayload {
     pub server_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct PermissionPayload {
+    pub permission: String,
+}
+
 #[derive(Serialize)]
 pub struct ErrorBody {
     pub error: String,
@@ -79,6 +84,24 @@ async fn authenticate_bearer(
         .map_err(core_err_to_response)
 }
 
+async fn require_permission(
+    host: &GameServerHost,
+    account_id: AccountId,
+    permission: &str,
+) -> Result<(), Response> {
+    let assignments = host
+        .store
+        .list_player_ranks(account_id)
+        .await
+        .map_err(core_err_to_response)?;
+    let ranks = host.ranks.read().await;
+    if ranks.has_permission(&assignments, permission, Utc::now(), &host.server_id) {
+        Ok(())
+    } else {
+        Err(core_err_to_response(CoreError::Forbidden(permission.to_string())))
+    }
+}
+
 pub fn build_router(host: Arc<GameServerHost>) -> Router {
     Router::new()
         .route("/health", get(health_handler))
@@ -96,6 +119,7 @@ pub fn build_router(host: Arc<GameServerHost>) -> Router {
         .route("/api/v1/admin/overview", get(admin_overview_handler))
         .route("/api/v1/admin/command", post(admin_command_handler))
         .route("/api/v1/admin/verify-staff", post(verify_staff_handler))
+        .route("/api/v1/admin/verify-permission", post(verify_permission_handler))
         .route("/ws", get(ws_upgrade_handler))
         .with_state(host)
 }
@@ -177,7 +201,7 @@ async fn world_handler(State(host): State<Arc<GameServerHost>>) -> impl IntoResp
 }
 
 async fn bootstrap_status_handler(State(host): State<Arc<GameServerHost>>) -> Response {
-    match host.store.has_active_staff_role("OVERSEER").await {
+    match host.store.has_active_global_staff_role("OVERSEER").await {
         Ok(has_overseer) => Json(serde_json::json!({
             "has_overseer": has_overseer,
             "server_id": host.server_id,
@@ -246,11 +270,10 @@ async fn me_handler(State(host): State<Arc<GameServerHost>>, headers: HeaderMap)
     };
     match host.build_player_card(account_id).await {
         Ok(card) => {
-            let assignments = host
-                .store
-                .list_player_ranks(account_id)
-                .await
-                .unwrap_or_default();
+            let assignments = match host.store.list_player_ranks(account_id).await {
+                Ok(assignments) => assignments,
+                Err(e) => return core_err_to_response(e),
+            };
             let reg = host.ranks.read().await;
             let staff_priority =
                 reg.highest_staff_priority(&assignments, Utc::now(), &host.server_id);
@@ -284,7 +307,11 @@ async fn evaluate_rank_handler(
     headers: HeaderMap,
     Json(body): Json<EvaluateRankPayload>,
 ) -> Response {
-    if let Err(resp) = authenticate_bearer(&host, &headers).await {
+    let (actor_id, _) = match authenticate_bearer(&host, &headers).await {
+        Ok(identity) => identity,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_permission(&host, actor_id, "mod.inspect").await {
         return resp;
     }
     let acct = match host.store.get_account_by_username(&body.username).await {
@@ -327,7 +354,11 @@ async fn admin_overview_handler(
     State(host): State<Arc<GameServerHost>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(resp) = authenticate_bearer(&host, &headers).await {
+    let (actor_id, _) = match authenticate_bearer(&host, &headers).await {
+        Ok(identity) => identity,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_permission(&host, actor_id, "mod.inspect").await {
         return resp;
     }
     let accounts = match host.store.list_accounts(100).await {
@@ -336,32 +367,34 @@ async fn admin_overview_handler(
     };
     let mut players = Vec::with_capacity(accounts.len());
     for acct in accounts {
-        if let Ok(card) = host.build_player_card(acct.id).await {
-            let punishments = host
-                .store
-                .list_punishments(acct.id, 10)
-                .await
-                .unwrap_or_default();
-            let assignments = host
-                .store
-                .list_player_ranks(acct.id)
-                .await
-                .unwrap_or_default();
-            players.push(serde_json::json!({
-                "card": card,
-                "assignments": assignments,
-                "punishments": punishments,
-                "last_seen_at": acct.last_seen_at,
-                "created_at": acct.created_at,
-            }));
-        }
+        let card = match host.build_player_card(acct.id).await {
+            Ok(card) => card,
+            Err(e) => return core_err_to_response(e),
+        };
+        let punishments = match host.store.list_punishments(acct.id, 10).await {
+            Ok(rows) => rows,
+            Err(e) => return core_err_to_response(e),
+        };
+        let assignments = match host.store.list_player_ranks(acct.id).await {
+            Ok(rows) => rows,
+            Err(e) => return core_err_to_response(e),
+        };
+        players.push(serde_json::json!({
+            "card": card,
+            "assignments": assignments,
+            "punishments": punishments,
+            "last_seen_at": acct.last_seen_at,
+            "created_at": acct.created_at,
+        }));
     }
-    let command_audits = host
-        .store
-        .list_recent_command_audits(40)
-        .await
-        .unwrap_or_default();
-    let servers = host.store.list_server_instances().await.unwrap_or_default();
+    let command_audits = match host.store.list_recent_command_audits(40).await {
+        Ok(rows) => rows,
+        Err(e) => return core_err_to_response(e),
+    };
+    let servers = match host.store.list_server_instances().await {
+        Ok(rows) => rows,
+        Err(e) => return core_err_to_response(e),
+    };
 
     Json(serde_json::json!({
         "players": players,
@@ -411,11 +444,10 @@ async fn verify_staff_handler(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let assignments = host
-        .store
-        .list_player_ranks(account_id)
-        .await
-        .unwrap_or_default();
+    let assignments = match host.store.list_player_ranks(account_id).await {
+        Ok(assignments) => assignments,
+        Err(e) => return core_err_to_response(e),
+    };
     let reg = host.ranks.read().await;
     let prio = reg.highest_staff_priority(&assignments, Utc::now(), &host.server_id);
     if let Some(p) = prio {
@@ -429,6 +461,28 @@ async fn verify_staff_handler(
         core_err_to_response(CoreError::Forbidden(
             "staff authority role required".into(),
         ))
+    }
+}
+
+async fn verify_permission_handler(
+    State(host): State<Arc<GameServerHost>>,
+    headers: HeaderMap,
+    Json(body): Json<PermissionPayload>,
+) -> Response {
+    let (account_id, username) = match authenticate_bearer(&host, &headers).await {
+        Ok(identity) => identity,
+        Err(resp) => return resp,
+    };
+    if body.permission.trim().is_empty() || body.permission.len() > 160 {
+        return core_err_to_response(CoreError::Validation("permission node must be 1..=160 characters".into()));
+    }
+    match require_permission(&host, account_id, &body.permission).await {
+        Ok(()) => Json(serde_json::json!({
+            "authorized": true,
+            "username": username,
+            "permission": body.permission,
+        })).into_response(),
+        Err(resp) => resp,
     }
 }
 
