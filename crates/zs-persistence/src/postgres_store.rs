@@ -589,6 +589,8 @@ impl PlatformStore for PostgresStore {
         rank_id: &str,
         revoked_by: Option<AccountId>,
         reason: &str,
+        scope_server_id: Option<&str>,
+        all_scopes: bool,
     ) -> CoreResult<u64> {
         let now = Utc::now();
         let mut tx = self.pool.begin().await.map_err(map_err)?;
@@ -603,22 +605,28 @@ impl PlatformStore for PostgresStore {
         let scopes: Vec<Option<String>> = sqlx::query_scalar(
             "SELECT DISTINCT scope_server_id FROM player_ranks
              WHERE account_id = $1 AND rank_id = $2 AND revoked_at IS NULL
-               AND (expires_at IS NULL OR expires_at > $3)",
+               AND (expires_at IS NULL OR expires_at > $3)
+               AND ($4 OR scope_server_id IS NOT DISTINCT FROM $5)",
         )
         .bind(target_account_id)
         .bind(rank_id)
         .bind(now)
+        .bind(all_scopes)
+        .bind(scope_server_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(map_err)?;
         let res = sqlx::query(
             "UPDATE player_ranks SET revoked_at = $1
              WHERE account_id = $2 AND rank_id = $3 AND revoked_at IS NULL
-               AND (expires_at IS NULL OR expires_at > $1)",
+               AND (expires_at IS NULL OR expires_at > $1)
+               AND ($4 OR scope_server_id IS NOT DISTINCT FROM $5)",
         )
         .bind(now)
         .bind(target_account_id)
         .bind(rank_id)
+        .bind(all_scopes)
+        .bind(scope_server_id)
         .execute(&mut *tx)
         .await
         .map_err(map_err)?;
