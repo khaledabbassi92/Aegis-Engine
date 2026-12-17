@@ -1206,4 +1206,102 @@ mod tests {
         assert_eq!(stats.kills, 1);
         assert_eq!(stats.headshots, 1);
     }
+
+    #[tokio::test]
+    async fn admin_rank_lifecycle_rejects_duplicates_and_audits_each_scope() {
+        use zs_core::CoreError;
+
+        let store = SqliteStore::connect("sqlite::memory:", 1).await.unwrap();
+        let password_hash = hash_password("SecurePass99!").unwrap();
+        let account = store
+            .create_account("RankAdmin", &password_hash, "RECON-ASSET")
+            .await
+            .unwrap();
+
+        store
+            .grant_rank(account.id, "WATCH-OFFICER", None, "global assignment", None, None)
+            .await
+            .unwrap();
+
+        let duplicate = store
+            .grant_rank(account.id, "WATCH-OFFICER", None, "duplicate", None, None)
+            .await;
+        assert!(matches!(duplicate, Err(CoreError::Conflict(_))));
+
+        store
+            .grant_rank(
+                account.id,
+                "WATCH-OFFICER",
+                None,
+                "sector alpha assignment",
+                None,
+                Some("sector-alpha"),
+            )
+            .await
+            .unwrap();
+        store
+            .grant_rank(
+                account.id,
+                "WATCH-OFFICER",
+                None,
+                "sector beta assignment",
+                None,
+                Some("sector-beta"),
+            )
+            .await
+            .unwrap();
+
+        let revoked = store
+            .revoke_rank(account.id, "WATCH-OFFICER", None, "rotation")
+            .await
+            .unwrap();
+        assert_eq!(revoked, 3);
+
+        let audit = store.list_rank_audit(account.id, 20).await.unwrap();
+        let revocations: Vec<_> = audit.iter().filter(|entry| entry.action == "revoke").collect();
+        assert_eq!(revocations.len(), 3);
+        assert!(revocations.iter().any(|entry| entry.scope_server_id.is_none()));
+        assert!(revocations.iter().any(|entry| entry.scope_server_id.as_deref() == Some("sector-alpha")));
+        assert!(revocations.iter().any(|entry| entry.scope_server_id.as_deref() == Some("sector-beta")));
+    }
+
+    #[tokio::test]
+    async fn initial_overseer_claim_is_atomic_and_global() {
+        use zs_core::CoreError;
+
+        let store = SqliteStore::connect("sqlite::memory:", 1).await.unwrap();
+        let password_hash = hash_password("SecurePass99!").unwrap();
+
+        let account = store
+            .claim_initial_overseer(
+                "FirstOverseer",
+                &password_hash,
+                "RECON-ASSET",
+                "OVERSEER",
+                "initial bootstrap",
+            )
+            .await
+            .unwrap();
+
+        assert!(store.has_active_global_staff_role("OVERSEER").await.unwrap());
+
+        let duplicate_claim = store
+            .claim_initial_overseer(
+                "SecondOverseer",
+                &password_hash,
+                "RECON-ASSET",
+                "OVERSEER",
+                "second bootstrap",
+            )
+            .await;
+        assert!(matches!(duplicate_claim, Err(CoreError::Conflict(_))));
+
+        let assignments = store.list_player_ranks(account.id).await.unwrap();
+        assert!(assignments.iter().any(|row| row.rank_id == "RECON-ASSET"));
+        assert!(assignments.iter().any(|row| row.rank_id == "OVERSEER" && row.scope_server_id.is_none()));
+
+        let audit = store.list_rank_audit(account.id, 10).await.unwrap();
+        assert_eq!(audit.len(), 2);
+    }
+
 }
