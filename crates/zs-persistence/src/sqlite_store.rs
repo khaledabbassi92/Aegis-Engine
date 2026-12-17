@@ -432,6 +432,32 @@ impl PlatformStore for SqliteStore {
         let actor_str = granted_by.map(|u| u.to_string());
 
         let mut tx = self.pool.begin().await.map_err(map_err)?;
+        // Serialize rank mutations for this account, then enforce one active assignment per scope.
+        let locked = sqlx::query("UPDATE accounts SET is_disabled = is_disabled WHERE id = ?")
+            .bind(target_account_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_err)?;
+        if locked.rows_affected() == 0 {
+            return Err(CoreError::NotFound("target account not found".into()));
+        }
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT assignment_id FROM player_ranks
+             WHERE account_id = ? AND rank_id = ? AND scope_server_id IS ?
+               AND revoked_at IS NULL
+               AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))
+             ORDER BY granted_at DESC LIMIT 1",
+        )
+        .bind(target_account_id.to_string())
+        .bind(rank_id)
+        .bind(scope_server_id)
+        .bind(&now_str)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_err)?;
+        if let Some(existing_id) = existing {
+            return Err(CoreError::Conflict(format!("an active rank assignment already exists in this scope (assignment_id={})", existing_id)));
+        }
 
         sqlx::query(
             "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
