@@ -52,15 +52,15 @@ export function AuthGatePanel({
         <div>
           <h2 className="text-lg font-semibold text-slate-100">
             {activeMode === 'bootstrap'
-              ? 'Claim Initial Overseer Account'
+              ? 'Claim Initial Overseer Authority'
               : activeMode === 'register'
-                ? 'Register Field Operator'
-                : 'Operator Sign In'}
+                ? 'Create Console Account'
+                : 'Console Account Sign In'}
           </h2>
           <p className="text-sm text-slate-400 mt-1">
             {activeMode === 'bootstrap'
-              ? 'No Overseer exists on this shard yet. Create the primary administrative account to unlock command execution.'
-              : 'Authenticate against the Rust server Argon2id store to manage ranks, waves, and live combat.'}
+              ? 'No global Overseer has been claimed. This one-time setup creates a console account and grants it the OVERSEER in-game staff rank.'
+              : 'Sign in with a console account. Account registration does not grant in-game staff authority; that comes from assigned ZServer staff ranks.'}
           </p>
         </div>
         {onClose && (
@@ -104,7 +104,7 @@ export function AuthGatePanel({
             }`}
           >
             <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>New Operator</span>
+            <span>Create Account</span>
           </button>
         </div>
       )}
@@ -115,7 +115,7 @@ export function AuthGatePanel({
             htmlFor="auth-username"
             className="block text-xs font-medium text-slate-300 mb-1.5"
           >
-            Operator Callsign
+            Account Username
           </label>
           <input
             id="auth-username"
@@ -167,7 +167,7 @@ export function AuthGatePanel({
             {submitting
               ? 'Verifying...'
               : activeMode === 'bootstrap'
-                ? 'Claim Overseer Role'
+                ? 'Claim Overseer Authority'
                 : activeMode === 'register'
                   ? 'Register Account'
                   : 'Sign In'}
