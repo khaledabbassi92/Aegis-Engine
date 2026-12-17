@@ -324,7 +324,9 @@ impl ZombieWorld {
         let aim = intent.aim_dir.normalized();
         let dot = to_target.x * aim.x + to_target.y * aim.y + to_target.z * aim.z;
         if dist > 2.5 && dot < 0.72 {
-            return Err(CoreError::Validation("shot vector outside target hit cone".into()));
+            return Err(CoreError::Validation(
+                "shot vector outside target hit cone".into(),
+            ));
         }
 
         // Headshot validated by tight aim alignment
@@ -622,8 +624,10 @@ fn build_wave_roster(
 
     let mut rng = rand::thread_rng();
     while budget >= candidates[0].spawn_cost && roster.len() < 160 {
-        let affordable: Vec<&&ZombieArchetypeDef> =
-            candidates.iter().filter(|z| z.spawn_cost <= budget).collect();
+        let affordable: Vec<&&ZombieArchetypeDef> = candidates
+            .iter()
+            .filter(|z| z.spawn_cost <= budget)
+            .collect();
         if affordable.is_empty() {
             break;
         }
@@ -719,7 +723,12 @@ mod tests {
         let mut rallied = false;
         for _ in 0..40 {
             let ev = world.step(0.5, &content);
-            if world.zombies.get(&stalker_id).map(|z| z.rallied).unwrap_or(false) {
+            if world
+                .zombies
+                .get(&stalker_id)
+                .map(|z| z.rallied)
+                .unwrap_or(false)
+            {
                 rallied = true;
             }
             if !ev.player_deaths.is_empty() {
@@ -730,7 +739,10 @@ mod tests {
         }
         assert!(world.zombies.get(&node_id).is_none() || rallied);
         assert!(rallied, "STALKER should be rallied by nearby SYNAPSE_NODE");
-        assert!(died, "stationary player should eventually take lethal melee damage");
+        assert!(
+            died,
+            "stationary player should eventually take lethal melee damage"
+        );
         assert!(world.hive.telemetry.camping_index > 0.2);
     }
 }

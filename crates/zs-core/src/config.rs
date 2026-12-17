@@ -203,10 +203,14 @@ impl ServerConfig {
             return Err(CoreError::Config("server_id must not be empty".into()));
         }
         if self.max_players == 0 || self.max_players > 512 {
-            return Err(CoreError::Config("max_players must be between 1 and 512".into()));
+            return Err(CoreError::Config(
+                "max_players must be between 1 and 512".into(),
+            ));
         }
         if self.tick_rate_hz == 0 || self.tick_rate_hz > 128 {
-            return Err(CoreError::Config("tick_rate_hz must be between 1 and 128".into()));
+            return Err(CoreError::Config(
+                "tick_rate_hz must be between 1 and 128".into(),
+            ));
         }
         if self.gameplay.global_xp_multiplier <= 0.0
             || self.gameplay.global_xp_multiplier > self.gameplay.max_xp_multiplier_cap

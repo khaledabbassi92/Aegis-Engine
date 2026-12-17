@@ -4,7 +4,10 @@ pub mod postgres_store;
 pub mod sqlite_store;
 pub mod store;
 
-pub use auth::{hash_password, sha256_hex, verify_password, SignedSessionClaims, TokenAuthority, TransferTicketClaims};
+pub use auth::{
+    hash_password, sha256_hex, verify_password, SignedSessionClaims, TokenAuthority,
+    TransferTicketClaims,
+};
 pub use models::{
     AccountRecord, CommandAuditRecord, PlayerProfileRecord, PunishmentRecord, PunishmentType,
     ServerInstanceRecord,

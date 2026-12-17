@@ -66,11 +66,13 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
 
     // Isolated temporary SQLite DB path so real server data is never touched
     let auto_cleanup = custom_db_path.is_none();
-    let db_path = custom_db_path.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("aegis_demo_{}.db", Uuid::now_v7()))
-    });
+    let db_path = custom_db_path
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("aegis_demo_{}.db", Uuid::now_v7())));
     let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
-    println!("[PROD-SERVER] Isolated demo database: {}", db_path.display());
+    println!(
+        "[PROD-SERVER] Isolated demo database: {}",
+        db_path.display()
+    );
 
     let mut cfg = match ServerConfig::load_from_file("config/server.toml") {
         Ok(c) => c,
@@ -85,7 +87,10 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     let content = match ContentPack::load_from_dir(&cfg.content_dir) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("CRITICAL: failed loading content pack from `{}`: {e}", cfg.content_dir);
+            eprintln!(
+                "CRITICAL: failed loading content pack from `{}`: {e}",
+                cfg.content_dir
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -144,7 +149,12 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
                 accounts.insert(name, card.account_id);
             }
             Err(e) => {
-                report.record("IDENTITY", "Register operator", false, format!("{name}: {e}"));
+                report.record(
+                    "IDENTITY",
+                    "Register operator",
+                    false,
+                    format!("{name}: {e}"),
+                );
                 return ExitCode::FAILURE;
             }
         }
@@ -157,9 +167,15 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     );
 
     // Elevate levels for veteran roles so level requirements are satisfied genuinely
-    host.run_console_command("/xp setlevel FieldVance 12 --confirm").await.unwrap();
-    host.run_console_command("/xp setlevel HazmatNyx 28 --confirm").await.unwrap();
-    host.run_console_command("/xp setlevel ApexSoren 55 --confirm").await.unwrap();
+    host.run_console_command("/xp setlevel FieldVance 12 --confirm")
+        .await
+        .unwrap();
+    host.run_console_command("/xp setlevel HazmatNyx 28 --confirm")
+        .await
+        .unwrap();
+    host.run_console_command("/xp setlevel ApexSoren 55 --confirm")
+        .await
+        .unwrap();
 
     // -------------------------------------------------------------------------
     // PHASE 2: RANK SYSTEM, INHERITANCE, SYNERGIES, EXPIRATION & FIREWALL
@@ -178,18 +194,22 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     );
 
     // 2b. Assign simultaneous identity + supporter + server-scoped + staff roles
-    host.run_console_command("/rank grant FieldVance FIELD-OPERATIVE perm global \"Cleared lvl 12\"")
-        .await
-        .unwrap();
+    host.run_console_command(
+        "/rank grant FieldVance FIELD-OPERATIVE perm global \"Cleared lvl 12\"",
+    )
+    .await
+    .unwrap();
     host.run_console_command("/rank grant HazmatNyx HAZMAT-VETERAN perm global \"Cleared lvl 28\"")
         .await
         .unwrap();
     host.run_console_command("/rank grant HazmatNyx BIO-PATRON 24h global \"Containment patron\"")
         .await
         .unwrap();
-    host.run_console_command("/rank grant ApexSoren BLACKWATCH-APEX perm global \"Cleared lvl 55\"")
-        .await
-        .unwrap();
+    host.run_console_command(
+        "/rank grant ApexSoren BLACKWATCH-APEX perm global \"Cleared lvl 55\"",
+    )
+    .await
+    .unwrap();
     host.run_console_command(
         "/rank grant ApexSoren SECTOR-ZERO-SURVIVOR perm sector-01-alpha \"Extinction survivor\"",
     )
@@ -201,9 +221,11 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     host.run_console_command("/rank grant WardenKael SECTOR-WARDEN perm global \"Warden duty\"")
         .await
         .unwrap();
-    host.run_console_command("/rank grant DirectorHale SITE-DIRECTOR perm global \"Site director\"")
-        .await
-        .unwrap();
+    host.run_console_command(
+        "/rank grant DirectorHale SITE-DIRECTOR perm global \"Site director\"",
+    )
+    .await
+    .unwrap();
     host.run_console_command("/rank grant OverseerVoss OVERSEER perm global \"Command overseer\"")
         .await
         .unwrap();
@@ -382,17 +404,15 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         description: "malicious wildcard test".into(),
     };
     let firewall_blocked = RankRegistry::from_definitions(vec![malformed_rank], vec![]).is_err();
-    let soren_blocked_mod = !reg_read.has_permission(
-        &soren_assigns,
-        "mod.kick",
-        Utc::now(),
-        "sector-01-alpha",
-    );
+    let soren_blocked_mod =
+        !reg_read.has_permission(&soren_assigns, "mod.kick", Utc::now(), "sector-01-alpha");
     report.record(
         "SECURITY",
         "Privilege Firewall isolates PlayerIdentity from Staff/Wildcard",
         firewall_blocked && soren_blocked_mod,
-        format!("malformed_wildcard_rejected={firewall_blocked}, apex_mod_denied={soren_blocked_mod}"),
+        format!(
+            "malformed_wildcard_rejected={firewall_blocked}, apex_mod_denied={soren_blocked_mod}"
+        ),
     );
     drop(reg_read);
 
@@ -427,7 +447,14 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     }
 
     // 3a. Regular player attempts /kick -> REJECTED
-    let r1 = exec_cmd(&host, &bridge, "RookieKestrel", accounts["RookieKestrel"], "/kick FieldVance").await;
+    let r1 = exec_cmd(
+        &host,
+        &bridge,
+        "RookieKestrel",
+        accounts["RookieKestrel"],
+        "/kick FieldVance",
+    )
+    .await;
     report.record(
         "PERMS",
         "RECON-ASSET cannot run /kick",
@@ -464,7 +491,8 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         "PERMS",
         "WATCH-OFFICER authorized for /kick",
         r3.is_ok(),
-        r3.map(|o| o.lines.join(" ")).unwrap_or_else(|e| e.to_string()),
+        r3.map(|o| o.lines.join(" "))
+            .unwrap_or_else(|e| e.to_string()),
     );
 
     let r4 = exec_cmd(
@@ -499,7 +527,10 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         "MODERATION",
         "SECTOR-WARDEN /tempban enforces login lock",
         r5.is_ok() && banned_login_blocked,
-        format!("tempban_ok={}, login_blocked={banned_login_blocked}", r5.is_ok()),
+        format!(
+            "tempban_ok={}, login_blocked={banned_login_blocked}",
+            r5.is_ok()
+        ),
     );
 
     let r6 = exec_cmd(
@@ -548,7 +579,10 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         "/rank revoke FieldVance BIO-PATRON \"Drill completed\" --confirm",
     )
     .await;
-    let vance_card_after_revoke = host.build_player_card(accounts["FieldVance"]).await.unwrap();
+    let vance_card_after_revoke = host
+        .build_player_card(accounts["FieldVance"])
+        .await
+        .unwrap();
     let revoke_cleared = !vance_card_after_revoke
         .identity
         .player_ranks
@@ -593,12 +627,17 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         "PERMS",
         "OVERSEER authorized for wildcard privileged command",
         r10.is_ok(),
-        r10.map(|o| o.lines.join(" ")).unwrap_or_else(|e| e.to_string()),
+        r10.map(|o| o.lines.join(" "))
+            .unwrap_or_else(|e| e.to_string()),
     );
 
     // Reset difficulty to Hazard & multiplier 1.0 for balanced combat telemetry test
-    host.run_console_command("/difficulty hazard").await.unwrap();
-    host.run_console_command("/xp multiplier 1.0").await.unwrap();
+    host.run_console_command("/difficulty hazard")
+        .await
+        .unwrap();
+    host.run_console_command("/xp multiplier 1.0")
+        .await
+        .unwrap();
 
     // -------------------------------------------------------------------------
     // PHASE 4: HEADLESS ZOMBIE OUTBREAK, COMBAT, HIVE-MIND & PROGRESSION
@@ -621,13 +660,21 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     {
         let mut w = host.world.write().await;
         w.sim_time_ms = 5000;
-        w.spawn_zombie_by_id("SYNAPSE_NODE", Vec3::new(0.0, 0.0, 12.0), &content).unwrap();
-        w.spawn_zombie_by_id("STALKER", Vec3::new(2.5, 0.0, 12.0), &content).unwrap();
-        w.spawn_zombie_by_id("BULWARK", Vec3::new(-3.0, 0.0, 10.0), &content).unwrap();
-        w.spawn_zombie_by_id("BILE_CASTER", Vec3::new(4.0, 0.0, 14.0), &content).unwrap();
+        w.spawn_zombie_by_id("SYNAPSE_NODE", Vec3::new(0.0, 0.0, 12.0), &content)
+            .unwrap();
+        w.spawn_zombie_by_id("STALKER", Vec3::new(2.5, 0.0, 12.0), &content)
+            .unwrap();
+        w.spawn_zombie_by_id("BULWARK", Vec3::new(-3.0, 0.0, 10.0), &content)
+            .unwrap();
+        w.spawn_zombie_by_id("BILE_CASTER", Vec3::new(4.0, 0.0, 14.0), &content)
+            .unwrap();
         for i in 0..4 {
-            w.spawn_zombie_by_id("DRONE", Vec3::new((i as f32) * 1.5 - 2.0, 0.0, 8.0), &content)
-                .unwrap();
+            w.spawn_zombie_by_id(
+                "DRONE",
+                Vec3::new((i as f32) * 1.5 - 2.0, 0.0, 8.0),
+                &content,
+            )
+            .unwrap();
         }
     }
 
@@ -638,7 +685,10 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         let content_guard = host.content.read().await;
         let mut w = host.world.write().await;
         w.step(0.5, &content_guard);
-        if w.zombies.values().any(|z| z.role == ZombieTacticalRole::Flanker && z.rallied) {
+        if w.zombies
+            .values()
+            .any(|z| z.role == ZombieTacticalRole::Flanker && z.rallied)
+        {
             stalker_rallied = true;
         }
         if w.players.values().any(|p| p.hp < p.max_hp) {
@@ -695,8 +745,16 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
             w.sim_time_ms += 300;
             w.pending_spawn_queue.clear();
         }
-        let shooter_name = if shot_seq % 2 == 0 { "RookieKestrel" } else { "ApexSoren" };
-        let weapon = if shooter_name == "ApexSoren" { "M24_MARKSMAN" } else { "MK18_CARBINE" };
+        let shooter_name = if shot_seq % 2 == 0 {
+            "RookieKestrel"
+        } else {
+            "ApexSoren"
+        };
+        let weapon = if shooter_name == "ApexSoren" {
+            "M24_MARKSMAN"
+        } else {
+            "MK18_CARBINE"
+        };
         let shooter_id = accounts[shooter_name];
         let shooter_pos = {
             let w = host.world.read().await;
@@ -771,9 +829,14 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     // Anti-farming verification
     let mut last_factor = 1.0f32;
     for _ in 0..(cfg.gameplay.anti_farm_soft_cap_kills + 5) {
-        let (_, _, f) = host
-            .progression
-            .calculate_kill_reward(accounts["FieldVance"], 25, false, 1.0, 1.0, 1.0);
+        let (_, _, f) = host.progression.calculate_kill_reward(
+            accounts["FieldVance"],
+            25,
+            false,
+            1.0,
+            1.0,
+            1.0,
+        );
         last_factor = f;
     }
 
@@ -819,10 +882,7 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     }
     let snap3 = host.world.read().await.snapshot();
     let wave3 = snap3.wave_number;
-    let camping_adapted = snap3
-        .active_mutations
-        .iter()
-        .any(|m| m.contains("Adrenal"));
+    let camping_adapted = snap3.active_mutations.iter().any(|m| m.contains("Adrenal"));
     report.record(
         "HIVE-MIND",
         "Stationary squad triggers ADRENAL_BREACH camping counter-mutation",
@@ -904,13 +964,21 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
     println!("\n========================================================================");
     println!("  OPERATION: LAST CONTAMINATION — FINAL REPORT");
     println!("========================================================================");
-    println!("  Total Checks: {} | Passed: {} | Failed: {}", report.checks.len(), passed, failed);
+    println!(
+        "  Total Checks: {} | Passed: {} | Failed: {}",
+        report.checks.len(),
+        passed,
+        failed
+    );
     if failed == 0 {
         println!("  STATUS: ALL AUTHORITATIVE SERVER SYSTEMS VERIFIED");
         ExitCode::SUCCESS
     } else {
         for check in report.checks.iter().filter(|c| !c.passed) {
-            println!("  [FAILED] [{}] {}: {}", check.category, check.name, check.detail);
+            println!(
+                "  [FAILED] [{}] {}: {}",
+                check.category, check.name, check.detail
+            );
         }
         println!("  STATUS: FAILED ({failed} check(s) failed)");
         ExitCode::FAILURE

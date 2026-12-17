@@ -55,8 +55,8 @@ impl ProgressionEngine {
         global_xp_mult: f32,
     ) -> (u64, f32, f32) {
         let base = archetype_xp + if headshot { self.headshot_bonus_xp } else { 0 };
-        let combined_mult =
-            (mutation_xp_mult * difficulty_xp_mult * global_xp_mult).clamp(0.1, self.max_multiplier_cap);
+        let combined_mult = (mutation_xp_mult * difficulty_xp_mult * global_xp_mult)
+            .clamp(0.1, self.max_multiplier_cap);
         let anti_farm = self
             .anti_farm
             .lock()
@@ -74,8 +74,8 @@ impl ProgressionEngine {
         global_xp_mult: f32,
     ) -> (u64, f32) {
         let base = self.wave_completion_base_xp + (wave_number as u64 * 35);
-        let combined_mult =
-            (event_xp_mult * difficulty_xp_mult * global_xp_mult).clamp(0.1, self.max_multiplier_cap);
+        let combined_mult = (event_xp_mult * difficulty_xp_mult * global_xp_mult)
+            .clamp(0.1, self.max_multiplier_cap);
         let granted = ((base as f32) * combined_mult).round().max(1.0) as u64;
         (granted, combined_mult)
     }
@@ -87,7 +87,9 @@ impl ProgressionEngine {
     ) -> (u64, f32) {
         let combined_mult =
             (difficulty_xp_mult * global_xp_mult).clamp(0.1, self.max_multiplier_cap);
-        let granted = ((self.objective_base_xp as f32) * combined_mult).round().max(1.0) as u64;
+        let granted = ((self.objective_base_xp as f32) * combined_mult)
+            .round()
+            .max(1.0) as u64;
         (granted, combined_mult)
     }
 

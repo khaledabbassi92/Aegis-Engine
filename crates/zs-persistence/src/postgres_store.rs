@@ -44,7 +44,10 @@ impl PlatformStore for PostgresStore {
             if trimmed.is_empty() {
                 continue;
             }
-            sqlx::query(trimmed).execute(&self.pool).await.map_err(map_err)?;
+            sqlx::query(trimmed)
+                .execute(&self.pool)
+                .await
+                .map_err(map_err)?;
         }
         Ok(())
     }
@@ -279,7 +282,11 @@ impl PlatformStore for PostgresStore {
         Ok(())
     }
 
-    async fn is_session_valid(&self, token_hash: &str, now: DateTime<Utc>) -> CoreResult<Option<AccountId>> {
+    async fn is_session_valid(
+        &self,
+        token_hash: &str,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Option<AccountId>> {
         let row = sqlx::query(
             "SELECT account_id, expires_at, revoked_at FROM sessions WHERE token_hash = $1",
         )
@@ -308,7 +315,10 @@ impl PlatformStore for PostgresStore {
         Ok(())
     }
 
-    async fn list_player_ranks(&self, account_id: AccountId) -> CoreResult<Vec<PlayerRankAssignment>> {
+    async fn list_player_ranks(
+        &self,
+        account_id: AccountId,
+    ) -> CoreResult<Vec<PlayerRankAssignment>> {
         let rows = sqlx::query(
             "SELECT assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id
              FROM player_ranks WHERE account_id = $1 ORDER BY granted_at DESC",

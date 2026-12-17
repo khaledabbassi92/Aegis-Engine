@@ -41,10 +41,17 @@ pub trait PlatformStore: Send + Sync {
         server_id: Option<&str>,
         expires_at: DateTime<Utc>,
     ) -> CoreResult<()>;
-    async fn is_session_valid(&self, token_hash: &str, now: DateTime<Utc>) -> CoreResult<Option<AccountId>>;
+    async fn is_session_valid(
+        &self,
+        token_hash: &str,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Option<AccountId>>;
     async fn revoke_session(&self, session_id: SessionId) -> CoreResult<()>;
 
-    async fn list_player_ranks(&self, account_id: AccountId) -> CoreResult<Vec<PlayerRankAssignment>>;
+    async fn list_player_ranks(
+        &self,
+        account_id: AccountId,
+    ) -> CoreResult<Vec<PlayerRankAssignment>>;
     async fn grant_rank(
         &self,
         target_account_id: AccountId,

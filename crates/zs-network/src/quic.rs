@@ -32,7 +32,10 @@ pub async fn spawn_quic_listener(
 ) -> anyhow::Result<()> {
     let server_cfg = build_quic_server_config()?;
     let endpoint = Endpoint::server(server_cfg, bind_addr)?;
-    tracing::info!("QUIC multiplayer endpoint listening on {}", endpoint.local_addr()?);
+    tracing::info!(
+        "QUIC multiplayer endpoint listening on {}",
+        endpoint.local_addr()?
+    );
 
     let mut shutdown_rx = host.shutdown_tx.subscribe();
     tokio::spawn(async move {

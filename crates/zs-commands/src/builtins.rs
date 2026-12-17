@@ -83,7 +83,14 @@ impl CommandHandler for HelpCmd {
             return Ok(CommandOutput::ok(vec![
                 format!("Command: /{} ({:?})", spec.name, spec.category),
                 format!("Usage:   {}", spec.usage),
-                format!("Aliases: {}", if spec.aliases.is_empty() { "-".into() } else { spec.aliases.join(", ") }),
+                format!(
+                    "Aliases: {}",
+                    if spec.aliases.is_empty() {
+                        "-".into()
+                    } else {
+                        spec.aliases.join(", ")
+                    }
+                ),
                 format!(
                     "Perm:    {}",
                     spec.permission.as_deref().unwrap_or("public")
@@ -199,7 +206,9 @@ impl CommandHandler for StatsCmd {
                 .await?
                 .ok_or_else(|| CoreError::NotFound("caller account missing".into()))?
         } else {
-            return Err(CoreError::Validation("console must specify a username".into()));
+            return Err(CoreError::Validation(
+                "console must specify a username".into(),
+            ));
         };
 
         let stats = ctx.store.get_progression(account.id).await?;
@@ -208,10 +217,7 @@ impl CommandHandler for StatsCmd {
             format!("Combat Record: {}", account.username),
             format!(
                 "  Level: {} | Total XP: {} ({}/{})",
-                snap.stats.level,
-                snap.stats.total_xp,
-                snap.xp_into_level,
-                snap.xp_for_next_level
+                snap.stats.level, snap.stats.total_xp, snap.xp_into_level, snap.xp_for_next_level
             ),
             format!(
                 "  Kills: {} | Headshots: {} ({:.1}%)",
@@ -227,9 +233,7 @@ impl CommandHandler for StatsCmd {
             ),
             format!(
                 "  Objectives: {} | Damage Dealt: {} | Playtime: {}s",
-                snap.stats.objectives_completed,
-                snap.stats.damage_dealt,
-                snap.stats.playtime_secs
+                snap.stats.objectives_completed, snap.stats.damage_dealt, snap.stats.playtime_secs
             ),
         ]))
     }
@@ -275,7 +279,8 @@ impl CommandHandler for ProfileCmd {
         let assignments = ctx.store.list_player_ranks(acct.id).await?;
         let stats = ctx.store.get_progression(acct.id).await?;
         let reg = ctx.ranks.read().await;
-        let ident = reg.effective_identity(acct.id, &assignments, Utc::now(), ctx.server.server_id());
+        let ident =
+            reg.effective_identity(acct.id, &assignments, Utc::now(), ctx.server.server_id());
 
         let player_tags: Vec<String> = ident
             .player_ranks
@@ -292,16 +297,29 @@ impl CommandHandler for ProfileCmd {
             format!("Dossier: {} ({})", acct.username, acct.id),
             format!(
                 "  Display Name: {}",
-                profile.map(|p| p.display_name).unwrap_or_else(|| acct.username.clone())
+                profile
+                    .map(|p| p.display_name)
+                    .unwrap_or_else(|| acct.username.clone())
             ),
-            format!("  Level / XP:   LVL {} ({} XP)", stats.level, stats.total_xp),
+            format!(
+                "  Level / XP:   LVL {} ({} XP)",
+                stats.level, stats.total_xp
+            ),
             format!(
                 "  Identity Ranks: {}",
-                if player_tags.is_empty() { "None".into() } else { player_tags.join(", ") }
+                if player_tags.is_empty() {
+                    "None".into()
+                } else {
+                    player_tags.join(", ")
+                }
             ),
             format!(
                 "  Staff Roles:    {}",
-                if staff_tags.is_empty() { "None".into() } else { staff_tags.join(", ") }
+                if staff_tags.is_empty() {
+                    "None".into()
+                } else {
+                    staff_tags.join(", ")
+                }
             ),
             format!(
                 "  Synergies:      {}",
@@ -365,10 +383,9 @@ impl CommandHandler for RankCmd {
                 Ok(CommandOutput::ok(lines))
             }
             "inspect" => {
-                let name = parsed
-                    .args
-                    .get(1)
-                    .ok_or_else(|| CoreError::Validation("usage: /rank inspect <username>".into()))?;
+                let name = parsed.args.get(1).ok_or_else(|| {
+                    CoreError::Validation("usage: /rank inspect <username>".into())
+                })?;
                 let acct = resolve_target_account(ctx, name).await?;
                 let rows = ctx.store.list_player_ranks(acct.id).await?;
                 let mut lines = vec![format!("Rank Assignments for {}:", acct.username)];
@@ -458,7 +475,10 @@ impl CommandHandler for RankCmd {
 
                 Ok(CommandOutput::ok(vec![format!(
                     "Granted `{}` to `{}` (assignment_id={}, expires={:?}).",
-                    assignment.rank_id, acct.username, assignment.assignment_id, assignment.expires_at
+                    assignment.rank_id,
+                    acct.username,
+                    assignment.assignment_id,
+                    assignment.expires_at
                 )]))
             }
             "revoke" => {
@@ -521,9 +541,10 @@ impl CommandHandler for RankCmd {
                 )]))
             }
             "audit" => {
-                let name = parsed.args.get(1).ok_or_else(|| {
-                    CoreError::Validation("usage: /rank audit <username>".into())
-                })?;
+                let name = parsed
+                    .args
+                    .get(1)
+                    .ok_or_else(|| CoreError::Validation("usage: /rank audit <username>".into()))?;
                 let acct = resolve_target_account(ctx, name).await?;
                 let entries = ctx.store.list_rank_audit(acct.id, 20).await?;
                 let mut lines = vec![format!("Rank Audit History for {}:", acct.username)];
@@ -586,10 +607,9 @@ impl CommandHandler for XpCmd {
 
         match sub.as_str() {
             "grant" => {
-                let name = parsed
-                    .args
-                    .get(1)
-                    .ok_or_else(|| CoreError::Validation("usage: /xp grant <username> <amount>".into()))?;
+                let name = parsed.args.get(1).ok_or_else(|| {
+                    CoreError::Validation("usage: /xp grant <username> <amount>".into())
+                })?;
                 let amount: u64 = parsed
                     .args
                     .get(2)
@@ -661,11 +681,14 @@ impl CommandHandler for XpCmd {
                 )]))
             }
             "multiplier" => {
-                let mult: f32 = parsed
-                    .args
-                    .get(1)
-                    .and_then(|s| s.parse().ok())
-                    .ok_or_else(|| CoreError::Validation("usage: /xp multiplier <factor>".into()))?;
+                let mult: f32 =
+                    parsed
+                        .args
+                        .get(1)
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| {
+                            CoreError::Validation("usage: /xp multiplier <factor>".into())
+                        })?;
                 ctx.server.set_global_xp_multiplier(mult).await?;
                 Ok(CommandOutput::ok(vec![format!(
                     "Global server XP multiplier updated to {:.2}x.",
@@ -1143,7 +1166,11 @@ impl CommandHandler for HistoryCmd {
             .ok_or_else(|| CoreError::Validation("usage: /history <username>".into()))?;
         let acct = resolve_target_account(ctx, name).await?;
         let list = ctx.store.list_punishments(acct.id, 25).await?;
-        let mut lines = vec![format!("Moderation Record for {} ({} entries):", acct.username, list.len())];
+        let mut lines = vec![format!(
+            "Moderation Record for {} ({} entries):",
+            acct.username,
+            list.len()
+        )];
         for p in list {
             let state = if p.lifted_at.is_some() {
                 "LIFTED"
@@ -1361,7 +1388,8 @@ impl AnnounceCmd {
                 category: CommandCategory::Server,
                 permission: Some("admin.announce".into()),
                 usage: "/announce <message>".into(),
-                description: "Broadcast a priority containment transmission to all operators.".into(),
+                description: "Broadcast a priority containment transmission to all operators."
+                    .into(),
                 cooldown_secs: 1,
                 requires_confirm: false,
             },
@@ -1401,7 +1429,9 @@ impl ServerCmd {
                 category: CommandCategory::Server,
                 permission: Some("server.info".into()),
                 usage: "/server <info|list|reload|shutdown>".into(),
-                description: "Inspect shard status, list network servers, reload config, or shut down.".into(),
+                description:
+                    "Inspect shard status, list network servers, reload config, or shut down."
+                        .into(),
                 cooldown_secs: 2,
                 requires_confirm: false,
             },
@@ -1450,7 +1480,13 @@ impl CommandHandler for ServerCmd {
                 for s in servers {
                     lines.push(format!(
                         "  {} [{}] {} | {}/{} players | mode={} | {}",
-                        s.server_id, s.region, s.status, s.current_players, s.max_players, s.mode, s.endpoint
+                        s.server_id,
+                        s.region,
+                        s.status,
+                        s.current_players,
+                        s.max_players,
+                        s.mode,
+                        s.endpoint
                     ));
                 }
                 Ok(CommandOutput::ok(lines))
@@ -1460,7 +1496,12 @@ impl CommandHandler for ServerCmd {
                     if let Some(id) = caller.account_id {
                         let ranks = ctx.store.list_player_ranks(id).await?;
                         let reg = ctx.ranks.read().await;
-                        if !reg.has_permission(&ranks, "server.reload", Utc::now(), ctx.server.server_id()) {
+                        if !reg.has_permission(
+                            &ranks,
+                            "server.reload",
+                            Utc::now(),
+                            ctx.server.server_id(),
+                        ) {
                             return Err(CoreError::Forbidden("server.reload".into()));
                         }
                     }
@@ -1471,7 +1512,8 @@ impl CommandHandler for ServerCmd {
             "shutdown" => {
                 if parsed.dry_run {
                     return Ok(CommandOutput::dry_run(vec![
-                        "DRY-RUN: Would initiate graceful server shutdown and flush player state.".into(),
+                        "DRY-RUN: Would initiate graceful server shutdown and flush player state."
+                            .into(),
                     ]));
                 }
                 if !parsed.confirm {
@@ -1483,7 +1525,7 @@ impl CommandHandler for ServerCmd {
                     .request_shutdown("operator shutdown command")
                     .await;
                 Ok(CommandOutput::ok(vec![
-                    "Graceful shutdown initiated.".into(),
+                    "Graceful shutdown initiated.".into()
                 ]))
             }
             _ => Err(CoreError::Validation(
@@ -1577,7 +1619,10 @@ mod tests {
         register_builtin_commands(&mut engine);
 
         let pw = zs_persistence::hash_password("TestPass123!").unwrap();
-        let player = store.create_account("SoldierOne", &pw, "RECON-ASSET").await.unwrap();
+        let player = store
+            .create_account("SoldierOne", &pw, "RECON-ASSET")
+            .await
+            .unwrap();
         // Give player top supporter rank — still MUST NOT be able to ban!
         store
             .grant_rank(player.id, "OMEGA-SPONSOR", None, "supporter", None, None)
@@ -1614,6 +1659,10 @@ mod tests {
             .await
             .unwrap();
         assert!(dry.dry_run);
-        assert!(store.list_punishments(player.id, 10).await.unwrap().is_empty());
+        assert!(store
+            .list_punishments(player.id, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

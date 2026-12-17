@@ -257,9 +257,9 @@ impl GameServerHost {
             (cfg.server_id.clone(), cfg.network.session_ttl_secs)
         };
         let session_id = Uuid::now_v7();
-        let (token, expires_at) =
-            self.tokens
-                .issue_session_token(session_id, account_id, username, ttl_secs)?;
+        let (token, expires_at) = self
+            .tokens
+            .issue_session_token(session_id, account_id, username, ttl_secs)?;
         let token_hash = sha256_hex(&token);
         self.store
             .create_session(
@@ -275,12 +275,18 @@ impl GameServerHost {
         Ok((token, card))
     }
 
-    pub async fn ensure_not_banned(&self, account_id: AccountId, server_id: &str) -> CoreResult<()> {
+    pub async fn ensure_not_banned(
+        &self,
+        account_id: AccountId,
+        server_id: &str,
+    ) -> CoreResult<()> {
         let punishments = self.store.list_punishments(account_id, 50).await?;
         let now = Utc::now();
         for p in punishments {
-            if matches!(p.punishment_type, PunishmentType::PermBan | PunishmentType::TempBan)
-                && p.is_active_at(now, server_id)
+            if matches!(
+                p.punishment_type,
+                PunishmentType::PermBan | PunishmentType::TempBan
+            ) && p.is_active_at(now, server_id)
             {
                 return Err(CoreError::Forbidden(format!(
                     "banned: {} (expires={:?})",
@@ -291,7 +297,11 @@ impl GameServerHost {
         Ok(())
     }
 
-    pub async fn is_muted(&self, account_id: AccountId, server_id: &str) -> CoreResult<Option<String>> {
+    pub async fn is_muted(
+        &self,
+        account_id: AccountId,
+        server_id: &str,
+    ) -> CoreResult<Option<String>> {
         let punishments = self.store.list_punishments(account_id, 30).await?;
         let now = Utc::now();
         for p in punishments {
@@ -361,7 +371,8 @@ impl GameServerHost {
             )
         };
 
-        self.ensure_not_banned(claims.account_id, &server_id).await?;
+        self.ensure_not_banned(claims.account_id, &server_id)
+            .await?;
 
         {
             let sessions = self.sessions.read().await;
@@ -543,14 +554,15 @@ impl GameServerHost {
                         if hit_outcome.killed {
                             self.metrics.combat_kills_total.inc();
                             let cfg = self.config.read().await;
-                            let (granted, mult, anti_farm) = self.progression.calculate_kill_reward(
-                                account_id,
-                                hit_outcome.archetype_xp,
-                                hit_outcome.headshot,
-                                hit_outcome.mutation_xp_mult,
-                                cfg.gameplay.difficulty.xp_multiplier(),
-                                cfg.gameplay.global_xp_multiplier,
-                            );
+                            let (granted, mult, anti_farm) =
+                                self.progression.calculate_kill_reward(
+                                    account_id,
+                                    hit_outcome.archetype_xp,
+                                    hit_outcome.headshot,
+                                    hit_outcome.mutation_xp_mult,
+                                    cfg.gameplay.difficulty.xp_multiplier(),
+                                    cfg.gameplay.global_xp_multiplier,
+                                );
                             if let Ok(mut stats) = self.store.get_progression(account_id).await {
                                 let outcome = self.progression.apply_xp(
                                     &mut stats,
@@ -620,9 +632,11 @@ impl GameServerHost {
                 None
             }
             ClientMessage::Command { raw } => self.execute_player_command(account_id, &raw).await,
-            ClientMessage::Autocomplete { prefix } => Some(ServerMessage::AutocompleteSuggestions {
-                suggestions: self.commands.suggest(&prefix),
-            }),
+            ClientMessage::Autocomplete { prefix } => {
+                Some(ServerMessage::AutocompleteSuggestions {
+                    suggestions: self.commands.suggest(&prefix),
+                })
+            }
             ClientMessage::RequestTransfer { target_server_id } => {
                 let servers = self.store.list_server_instances().await.ok()?;
                 let Some(target) = servers
@@ -692,7 +706,10 @@ impl GameServerHost {
         }
     }
 
-    pub async fn run_console_command(self: &Arc<Self>, raw: &str) -> CoreResult<zs_commands::CommandOutput> {
+    pub async fn run_console_command(
+        self: &Arc<Self>,
+        raw: &str,
+    ) -> CoreResult<zs_commands::CommandOutput> {
         let bridge: Arc<dyn ServerControlBridge> = self.clone();
         self.commands
             .dispatch(

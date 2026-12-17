@@ -54,7 +54,13 @@ fn core_err_to_response(err: CoreError) -> Response {
         CoreError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (status, Json(ErrorBody { error: err.to_string() })).into_response()
+    (
+        status,
+        Json(ErrorBody {
+            error: err.to_string(),
+        }),
+    )
+        .into_response()
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -86,8 +92,14 @@ pub fn build_router(host: Arc<GameServerHost>) -> Router {
         .route("/api/v1/servers", get(list_servers_handler))
         .route("/api/v1/catalog", get(catalog_handler))
         .route("/api/v1/world", get(world_handler))
-        .route("/api/v1/auth/bootstrap-status", get(bootstrap_status_handler))
-        .route("/api/v1/auth/bootstrap-overseer", post(bootstrap_overseer_handler))
+        .route(
+            "/api/v1/auth/bootstrap-status",
+            get(bootstrap_status_handler),
+        )
+        .route(
+            "/api/v1/auth/bootstrap-overseer",
+            post(bootstrap_overseer_handler),
+        )
         .route("/api/v1/auth/register", post(register_handler))
         .route("/api/v1/auth/login", post(login_handler))
         .route("/api/v1/auth/me", get(me_handler))
@@ -426,9 +438,7 @@ async fn verify_staff_handler(
         }))
         .into_response()
     } else {
-        core_err_to_response(CoreError::Forbidden(
-            "staff authority role required".into(),
-        ))
+        core_err_to_response(CoreError::Forbidden("staff authority role required".into()))
     }
 }
 

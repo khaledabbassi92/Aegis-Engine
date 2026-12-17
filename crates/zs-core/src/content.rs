@@ -198,10 +198,14 @@ impl ContentPack {
 
     pub fn validate(&self) -> CoreResult<()> {
         if self.zombies.is_empty() {
-            return Err(CoreError::Config("zombies.toml must define at least one archetype".into()));
+            return Err(CoreError::Config(
+                "zombies.toml must define at least one archetype".into(),
+            ));
         }
         if self.weapons.is_empty() {
-            return Err(CoreError::Config("weapons.toml must define at least one weapon".into()));
+            return Err(CoreError::Config(
+                "weapons.toml must define at least one weapon".into(),
+            ));
         }
         Ok(())
     }

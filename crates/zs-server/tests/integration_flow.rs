@@ -190,7 +190,9 @@ async fn end_to_end_account_ranks_combat_and_moderation() {
         .await
         .unwrap();
     match reconnect_reply {
-        ServerMessage::Authenticated { resumed_session, .. } => assert!(resumed_session),
+        ServerMessage::Authenticated {
+            resumed_session, ..
+        } => assert!(resumed_session),
         _ => panic!("expected Authenticated"),
     }
 
@@ -214,7 +216,12 @@ async fn end_to_end_account_ranks_combat_and_moderation() {
     let router = build_router(host.clone());
     let health_resp = router
         .clone()
-        .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(health_resp.status(), StatusCode::OK);

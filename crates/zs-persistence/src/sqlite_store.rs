@@ -72,7 +72,10 @@ impl PlatformStore for SqliteStore {
             if trimmed.is_empty() {
                 continue;
             }
-            sqlx::query(trimmed).execute(&self.pool).await.map_err(map_err)?;
+            sqlx::query(trimmed)
+                .execute(&self.pool)
+                .await
+                .map_err(map_err)?;
         }
         Ok(())
     }
@@ -302,7 +305,11 @@ impl PlatformStore for SqliteStore {
         Ok(())
     }
 
-    async fn is_session_valid(&self, token_hash: &str, now: DateTime<Utc>) -> CoreResult<Option<AccountId>> {
+    async fn is_session_valid(
+        &self,
+        token_hash: &str,
+        now: DateTime<Utc>,
+    ) -> CoreResult<Option<AccountId>> {
         let row = sqlx::query(
             "SELECT account_id, expires_at, revoked_at FROM sessions WHERE token_hash = ?",
         )
@@ -335,7 +342,10 @@ impl PlatformStore for SqliteStore {
         Ok(())
     }
 
-    async fn list_player_ranks(&self, account_id: AccountId) -> CoreResult<Vec<PlayerRankAssignment>> {
+    async fn list_player_ranks(
+        &self,
+        account_id: AccountId,
+    ) -> CoreResult<Vec<PlayerRankAssignment>> {
         let rows = sqlx::query(
             "SELECT assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id
              FROM player_ranks WHERE account_id = ? ORDER BY granted_at DESC",
@@ -913,7 +923,10 @@ mod tests {
     async fn sqlite_transactional_account_ranks_and_idempotent_xp() {
         let store = SqliteStore::connect("sqlite::memory:", 1).await.unwrap();
         let pw = hash_password("SecurePass99!").unwrap();
-        let acct = store.create_account("OperativeAlpha", &pw, "RECON-ASSET").await.unwrap();
+        let acct = store
+            .create_account("OperativeAlpha", &pw, "RECON-ASSET")
+            .await
+            .unwrap();
 
         let ranks = store.list_player_ranks(acct.id).await.unwrap();
         assert_eq!(ranks.len(), 1);

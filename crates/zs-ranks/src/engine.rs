@@ -20,7 +20,10 @@ impl RankRegistry {
         for rank in ranks {
             validate_rank_firewall(&rank)?;
             if map.contains_key(&rank.id) {
-                return Err(CoreError::Config(format!("duplicate rank id `{}`", rank.id)));
+                return Err(CoreError::Config(format!(
+                    "duplicate rank id `{}`",
+                    rank.id
+                )));
             }
             map.insert(rank.id.clone(), rank);
         }
@@ -229,7 +232,8 @@ impl RankRegistry {
                     Some((best_p, best_eff)) => {
                         if effective_priority > best_p {
                             best_match = Some((effective_priority, rule.effect));
-                        } else if effective_priority == best_p && rule.effect == PermissionEffect::Deny
+                        } else if effective_priority == best_p
+                            && rule.effect == PermissionEffect::Deny
                         {
                             best_match = Some((effective_priority, PermissionEffect::Deny));
                         } else if effective_priority == best_p
@@ -288,10 +292,8 @@ impl RankRegistry {
         let primary_identity = player_ranks.first().cloned();
 
         // Evaluate synergies strictly across active PlayerIdentity ranks
-        let active_player_ids: HashSet<&str> = player_ranks
-            .iter()
-            .map(|b| b.rank_id.as_str())
-            .collect();
+        let active_player_ids: HashSet<&str> =
+            player_ranks.iter().map(|b| b.rank_id.as_str()).collect();
 
         let mut unlocked_synergies = Vec::new();
         let mut cosmetic_tags = Vec::new();
@@ -452,7 +454,12 @@ mod tests {
             },
         ];
 
-        assert!(reg.has_permission(&assignments, "cosmetic.tag.bio_patron", now, "sector-01-alpha"));
+        assert!(reg.has_permission(
+            &assignments,
+            "cosmetic.tag.bio_patron",
+            now,
+            "sector-01-alpha"
+        ));
         assert!(reg.has_permission(&assignments, "game.command.who", now, "sector-01-alpha"));
         assert!(!reg.has_permission(&assignments, "game.command.who", now, "sector-02-beta"));
         assert!(reg.has_permission(&assignments, "mod.kick", now, "sector-01-alpha"));
@@ -465,7 +472,12 @@ mod tests {
 
         // After 13 hours, temporary BIO-PATRON expires
         let later = now + Duration::hours(13);
-        assert!(!reg.has_permission(&assignments, "cosmetic.tag.bio_patron", later, "sector-01-alpha"));
+        assert!(!reg.has_permission(
+            &assignments,
+            "cosmetic.tag.bio_patron",
+            later,
+            "sector-01-alpha"
+        ));
         let later_view = reg.effective_identity(acct, &assignments, later, "sector-01-alpha");
         assert!(later_view.unlocked_synergies.is_empty());
     }
@@ -510,8 +522,12 @@ mod tests {
         reg.ranks.insert(director.id.clone(), director);
         reg.ranks.insert(overseer.id.clone(), overseer);
 
-        assert!(reg.check_assignment_eligibility("HAZMAT-VETERAN", 10).is_err());
-        assert!(reg.check_assignment_eligibility("HAZMAT-VETERAN", 25).is_ok());
+        assert!(reg
+            .check_assignment_eligibility("HAZMAT-VETERAN", 10)
+            .is_err());
+        assert!(reg
+            .check_assignment_eligibility("HAZMAT-VETERAN", 25)
+            .is_ok());
 
         let now = Utc::now();
         let acct = Uuid::new_v4();
@@ -527,10 +543,18 @@ mod tests {
             scope_server_id: None,
         }];
 
-        assert!(reg.can_actor_manage_rank(&dir_assign, "WATCH-OFFICER", now, "sector-01-alpha").is_ok());
-        assert!(reg.can_actor_manage_rank(&dir_assign, "BIO-PATRON", now, "sector-01-alpha").is_ok());
-        assert!(reg.can_actor_manage_rank(&dir_assign, "SITE-DIRECTOR", now, "sector-01-alpha").is_err());
-        assert!(reg.can_actor_manage_rank(&dir_assign, "OVERSEER", now, "sector-01-alpha").is_err());
+        assert!(reg
+            .can_actor_manage_rank(&dir_assign, "WATCH-OFFICER", now, "sector-01-alpha")
+            .is_ok());
+        assert!(reg
+            .can_actor_manage_rank(&dir_assign, "BIO-PATRON", now, "sector-01-alpha")
+            .is_ok());
+        assert!(reg
+            .can_actor_manage_rank(&dir_assign, "SITE-DIRECTOR", now, "sector-01-alpha")
+            .is_err());
+        assert!(reg
+            .can_actor_manage_rank(&dir_assign, "OVERSEER", now, "sector-01-alpha")
+            .is_err());
     }
 
     mod prop_tests {

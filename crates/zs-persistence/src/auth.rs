@@ -180,7 +180,9 @@ mod tests {
         let auth = TokenAuthority::from_env_or_random("NON_EXISTENT_TEST_SECRET");
         let sid = Uuid::new_v4();
         let aid = Uuid::new_v4();
-        let (tok, _) = auth.issue_session_token(sid, aid, "Vanguard01", 600).unwrap();
+        let (tok, _) = auth
+            .issue_session_token(sid, aid, "Vanguard01", 600)
+            .unwrap();
         let verified = auth.verify_session_token(&tok).unwrap();
         assert_eq!(verified.account_id, aid);
         assert_eq!(verified.username, "Vanguard01");
