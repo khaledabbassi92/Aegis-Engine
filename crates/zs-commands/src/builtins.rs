@@ -593,7 +593,8 @@ impl CommandHandler for RankCmd {
                     .await?;
                 Ok(CommandOutput::ok(vec![format!(
                     "Revoked {count} active `{rank_id}` assignment(s) from `{}` (scope={}).",
-                    acct.username
+                    acct.username,
+                    if all_scopes { "all scopes" } else { scope_server.unwrap_or("global") }
                 )]))
             }
             "audit" => {
