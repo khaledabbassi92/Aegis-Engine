@@ -1783,9 +1783,14 @@ mod tests {
         assert!(inspected.lines.iter().any(|line| line.contains("Direct assignments")));
         assert!(inspected.lines.iter().any(|line| line.contains("Effective authority")));
 
+        let officer_grant_caller = CommandCaller {
+            account_id: Some(officer.id),
+            label: "WatchOfficerGrantTest".into(),
+            source: CommandSource::InGame,
+        };
         let grant_denied = engine
             .dispatch(
-                &officer_caller,
+                &officer_grant_caller,
                 "/rank grant SoldierOne WATCH-OFFICER",
                 store.clone(),
                 ranks.clone(),
@@ -1865,9 +1870,14 @@ mod tests {
             .unwrap();
         assert!(scoped_grant.lines.first().unwrap().contains("Granted"));
 
+        let regional_global_grant_caller = CommandCaller {
+            account_id: Some(regional_director.id),
+            label: "RegionalDirectorGlobalGrantTest".into(),
+            source: CommandSource::InGame,
+        };
         let global_grant_denied = engine
             .dispatch(
-                &regional_caller,
+                &regional_global_grant_caller,
                 "/rank grant SoldierOne WATCH-OFFICER perm global --confirm",
                 store.clone(),
                 ranks.clone(),
@@ -1877,9 +1887,14 @@ mod tests {
             .await;
         assert!(matches!(global_grant_denied, Err(CoreError::Forbidden(_))));
 
+        let regional_all_revoke_caller = CommandCaller {
+            account_id: Some(regional_director.id),
+            label: "RegionalDirectorAllRevokeTest".into(),
+            source: CommandSource::InGame,
+        };
         let all_scope_revoke_denied = engine
             .dispatch(
-                &regional_caller,
+                &regional_all_revoke_caller,
                 "/rank revoke SoldierOne WATCH-OFFICER --confirm",
                 store.clone(),
                 ranks.clone(),
@@ -1889,9 +1904,14 @@ mod tests {
             .await;
         assert!(matches!(all_scope_revoke_denied, Err(CoreError::Forbidden(_))));
 
+        let regional_scoped_revoke_caller = CommandCaller {
+            account_id: Some(regional_director.id),
+            label: "RegionalDirectorScopedRevokeTest".into(),
+            source: CommandSource::InGame,
+        };
         let scoped_revoke = engine
             .dispatch(
-                &regional_caller,
+                &regional_scoped_revoke_caller,
                 "/rank revoke SoldierOne WATCH-OFFICER --scope sector-01-alpha regional rotation --confirm",
                 store.clone(),
                 ranks.clone(),
