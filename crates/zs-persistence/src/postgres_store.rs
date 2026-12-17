@@ -40,15 +40,17 @@ fn map_err(e: sqlx::Error) -> CoreError {
 #[async_trait]
 impl PlatformStore for PostgresStore {
     async fn migrate(&self) -> CoreResult<()> {
+        let mut tx = self.pool.begin().await.map_err(map_err)?;
         for migration in [PG_MIGRATION_0001, PG_MIGRATION_0002] {
             for stmt in migration.split(';') {
                 let trimmed = stmt.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
-                sqlx::query(trimmed).execute(&self.pool).await.map_err(map_err)?;
+                sqlx::query(trimmed).execute(&mut *tx).await.map_err(map_err)?;
             }
         }
+        tx.commit().await.map_err(map_err)?;
         Ok(())
     }
 
