@@ -369,6 +369,22 @@ impl CommandHandler for RankCmd {
             .first()
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_else(|| "list".into());
+        // Global assignments and all-scope revocations require globally-held authority.
+        // Server-specific operations are evaluated against the exact target server.
+        let authority_server_id = match sub.as_str() {
+            "grant" => match parsed.args.get(4).map(String::as_str) {
+                Some("global") | None => "__zserver_global_authority_context__",
+                Some(scope) => scope,
+            },
+            "revoke" => match parsed.args.get(3).map(String::as_str) {
+                Some("--scope") => match parsed.args.get(4).map(String::as_str) {
+                    Some("global") | Some("all") | None => "__zserver_global_authority_context__",
+                    Some(scope) => scope,
+                },
+                _ => "__zserver_global_authority_context__",
+            },
+            _ => ctx.server.server_id(),
+        };
 
         // Rank subcommands have distinct permissions; do not gate inspection/audit behind grant.
         if caller.source != crate::engine::CommandSource::Console {
@@ -388,7 +404,7 @@ impl CommandHandler for RankCmd {
                 &assignments,
                 required_permission,
                 Utc::now(),
-                ctx.server.server_id(),
+                authority_server_id,
             ) {
                 return Err(CoreError::Forbidden(required_permission.into()));
             }
@@ -487,7 +503,7 @@ impl CommandHandler for RankCmd {
                             assigns,
                             rank_id,
                             Utc::now(),
-                            ctx.server.server_id(),
+                            authority_server_id,
                         )?;
                     }
                 }
@@ -582,7 +598,7 @@ impl CommandHandler for RankCmd {
                         &actor_assigns,
                         rank_id,
                         Utc::now(),
-                        ctx.server.server_id(),
+                        authority_server_id,
                     )?;
                 }
 
@@ -591,7 +607,7 @@ impl CommandHandler for RankCmd {
                         "DRY-RUN: Would revoke `{rank_id}` from `{}` (scope={}, reason=\"{reason}\")",
                         acct.username,
                         if all_scopes { "all scopes" } else { scope_server.unwrap_or("global") }
-                    )]));;
+                    )]));
                 }
                 if !parsed.confirm {
                     return Err(CoreError::Validation(
