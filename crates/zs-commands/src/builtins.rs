@@ -392,7 +392,10 @@ async fn require_permission(
     }
 }
 
-fn describe_lifetime(expires_at: Option<chrono::DateTime<Utc>>, now: chrono::DateTime<Utc>) -> String {
+fn describe_lifetime(
+    expires_at: Option<chrono::DateTime<Utc>>,
+    now: chrono::DateTime<Utc>,
+) -> String {
     match expires_at {
         None => "permanent".to_string(),
         Some(e) => {
@@ -416,7 +419,7 @@ async fn actor_label(ctx: &CommandContext, id: Option<zs_core::AccountId>) -> St
         None => "system/console".to_string(),
         Some(id) => match ctx.store.get_account_by_id(id).await {
             Ok(Some(a)) => a.username,
-            _ => format!("{}", &id.to_string()[..8]),
+            _ => id.to_string()[..8].to_string(),
         },
     }
 }

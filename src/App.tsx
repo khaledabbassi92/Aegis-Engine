@@ -142,7 +142,9 @@ export default function App() {
     }
   }
 
-  const needsBootstrap = bootstrapStatus ? !bootstrapStatus.has_overseer : false;
+  const needsBootstrap = bootstrapStatus
+    ? (bootstrapStatus.bootstrap_open ?? !bootstrapStatus.has_overseer)
+    : false;
   const snap = world?.snapshot;
   const hive = world?.hive_telemetry;
 

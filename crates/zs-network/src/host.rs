@@ -24,6 +24,12 @@ use zs_progression::{PlayerCard, PlayerStats, ProgressionEngine, XpSource};
 use zs_ranks::RankRegistry;
 use zs_zombie::{FireIntent, ZombieWorld};
 
+impl Default for ServerMetrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct ServerMetrics {
     pub registry: Registry,
     pub active_players: IntGauge,

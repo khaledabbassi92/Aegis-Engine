@@ -55,6 +55,6 @@ mod tests {
             assert_eq!(tracker.record_kill_and_factor(id), 1.0);
         }
         let sixth = tracker.record_kill_and_factor(id);
-        assert!(sixth < 1.0 && sixth >= 0.15);
+        assert!(sixth < 1.0 && (0.15..1.0).contains(&sixth));
     }
 }

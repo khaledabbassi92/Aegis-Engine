@@ -43,6 +43,9 @@ pub enum ClientMessage {
     },
 }
 
+// `Authenticated` carries a full player card; boxing it would change nothing on the wire but
+// would ripple through every construction site, and these messages are short-lived.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {

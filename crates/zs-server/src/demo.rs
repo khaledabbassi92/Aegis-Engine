@@ -74,10 +74,7 @@ pub async fn run_demo(custom_db_path: Option<PathBuf>) -> ExitCode {
         db_path.display()
     );
 
-    let mut cfg = match ServerConfig::load_from_file("config/server.toml") {
-        Ok(c) => c,
-        Err(_) => ServerConfig::default(),
-    };
+    let mut cfg = ServerConfig::load_from_file("config/server.toml").unwrap_or_default();
     cfg.database = DatabaseConfig {
         backend: DatabaseBackend::Sqlite,
         url: db_url.clone(),

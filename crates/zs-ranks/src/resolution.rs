@@ -454,13 +454,18 @@ impl RankRegistry {
         let mut lines = Vec::new();
         for (tier, title) in [
             (AuthorityTier::Staff, "STAFF AUTHORITY (governance layer)"),
-            (AuthorityTier::PlayerIdentity, "PLAYER IDENTITY (cosmetic layer)"),
+            (
+                AuthorityTier::PlayerIdentity,
+                "PLAYER IDENTITY (cosmetic layer)",
+            ),
         ] {
             lines.push(title.to_string());
             let mut roots: Vec<_> = self
                 .all_ranks()
                 .into_iter()
-                .filter(|r| r.authority_tier == tier && !inherited_by_someone.contains(r.id.as_str()))
+                .filter(|r| {
+                    r.authority_tier == tier && !inherited_by_someone.contains(r.id.as_str())
+                })
                 .collect();
             roots.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
             if roots.is_empty() {

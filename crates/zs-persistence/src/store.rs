@@ -9,6 +9,9 @@ use zs_core::{AccountId, CoreResult, SessionId};
 use zs_progression::{PlayerInventoryFoundation, PlayerStats, XpSource};
 use zs_ranks::{PlayerRankAssignment, RankAuditEntry};
 
+// `record_xp_and_stats` mirrors one ledger row plus stat deltas; grouping its arguments into a
+// struct is a worthwhile follow-up but would change every call site.
+#[allow(clippy::too_many_arguments)]
 #[async_trait]
 pub trait PlatformStore: Send + Sync {
     async fn migrate(&self) -> CoreResult<()>;
@@ -48,8 +51,10 @@ pub trait PlatformStore: Send + Sync {
     ) -> CoreResult<Option<AccountId>>;
     async fn revoke_session(&self, session_id: SessionId) -> CoreResult<()>;
 
-    async fn list_player_ranks(&self, account_id: AccountId)
-        -> CoreResult<Vec<PlayerRankAssignment>>;
+    async fn list_player_ranks(
+        &self,
+        account_id: AccountId,
+    ) -> CoreResult<Vec<PlayerRankAssignment>>;
 
     /// Grants `rank_id` to an account.
     ///

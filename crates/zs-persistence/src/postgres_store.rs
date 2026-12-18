@@ -322,7 +322,11 @@ impl PlatformStore for PostgresStore {
                 })?;
             }
             tx.commit().await.map_err(map_err)?;
-            tracing::info!(version = m.version, name = m.name, "applied postgres migration");
+            tracing::info!(
+                version = m.version,
+                name = m.name,
+                "applied postgres migration"
+            );
         }
         Ok(())
     }

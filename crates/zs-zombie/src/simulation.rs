@@ -737,7 +737,7 @@ mod tests {
                 break;
             }
         }
-        assert!(world.zombies.get(&node_id).is_none() || rallied);
+        assert!(!world.zombies.contains_key(&node_id) || rallied);
         assert!(rallied, "STALKER should be rallied by nearby SYNAPSE_NODE");
         assert!(
             died,

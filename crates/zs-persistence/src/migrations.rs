@@ -60,12 +60,15 @@ pub fn render(sql: &str, now: DateTime<Utc>, dialect: Dialect) -> String {
     };
     let uuid_expr = match dialect {
         // RFC 4122 v4-shaped, hyphenated, so it parses with `Uuid::parse_str`.
-        Dialect::Sqlite => "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || \
+        Dialect::Sqlite => {
+            "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || \
              substr(hex(randomblob(2)), 2) || '-a' || substr(hex(randomblob(2)), 2) || '-' || \
-             hex(randomblob(6)))",
+             hex(randomblob(6)))"
+        }
         Dialect::Postgres => "gen_random_uuid()",
     };
-    sql.replace("{{NOW}}", &now_lit).replace("{{UUID}}", uuid_expr)
+    sql.replace("{{NOW}}", &now_lit)
+        .replace("{{UUID}}", uuid_expr)
 }
 
 /// Splits migration text into individual statements. Full-line `--` comments are dropped first,
@@ -92,7 +95,10 @@ mod tests {
     fn splits_statements_and_drops_comments() {
         let sql = "-- header; with semicolon\nCREATE TABLE a (x INT);\n\n-- c\nINSERT INTO a VALUES (1);\n";
         let s = statements(sql);
-        assert_eq!(s, vec!["CREATE TABLE a (x INT)", "INSERT INTO a VALUES (1)"]);
+        assert_eq!(
+            s,
+            vec!["CREATE TABLE a (x INT)", "INSERT INTO a VALUES (1)"]
+        );
     }
 
     #[test]
@@ -101,7 +107,12 @@ mod tests {
         for m in SQLITE_MIGRATIONS.iter().chain(POSTGRES_MIGRATIONS) {
             for stmt in statements(m.sql) {
                 let quotes = stmt.matches('\'').count();
-                assert_eq!(quotes % 2, 0, "unbalanced quotes in migration {}: {stmt}", m.version);
+                assert_eq!(
+                    quotes % 2,
+                    0,
+                    "unbalanced quotes in migration {}: {stmt}",
+                    m.version
+                );
             }
         }
     }

@@ -14,7 +14,9 @@ export function AuthGatePanel({
   onAuthenticated,
   onClose,
 }: AuthGatePanelProps) {
-  const needsBootstrap = bootstrapStatus ? !bootstrapStatus.has_overseer : false;
+  const needsBootstrap = bootstrapStatus
+    ? (bootstrapStatus.bootstrap_open ?? !bootstrapStatus.has_overseer)
+    : false;
   const [mode, setMode] = useState<'bootstrap' | 'login' | 'register'>(
     needsBootstrap ? 'bootstrap' : 'login',
   );

@@ -8,9 +8,7 @@ use sqlx::{sqlite::SqlitePoolOptions, Row, SqlitePool};
 use std::path::PathBuf;
 use uuid::Uuid;
 use zs_core::CoreError;
-use zs_persistence::{
-    PlatformStore, RankIntegrityIssueKind, RankScopeFilter, SqliteStore,
-};
+use zs_persistence::{PlatformStore, RankIntegrityIssueKind, RankScopeFilter, SqliteStore};
 
 const OVERSEER: &str = "OVERSEER";
 const LEGACY_SCHEMA: &str = include_str!("../migrations_sqlite/0001_init.sql");
@@ -39,7 +37,9 @@ impl Drop for TempDb {
 }
 
 async fn open(db: &TempDb, conns: u32) -> SqliteStore {
-    SqliteStore::connect(&db.url(), conns).await.expect("open store")
+    SqliteStore::connect(&db.url(), conns)
+        .await
+        .expect("open store")
 }
 
 async fn account(store: &SqliteStore, name: &str) -> Uuid {
@@ -60,8 +60,13 @@ async fn granting_an_already_held_rank_is_rejected_not_duplicated() {
     let store = open(&db, 4).await;
     let acct = account(&store, "dup_target").await;
 
-    store.grant_rank(acct, "BIO-PATRON", None, "first", None, None).await.unwrap();
-    let again = store.grant_rank(acct, "BIO-PATRON", None, "second", None, None).await;
+    store
+        .grant_rank(acct, "BIO-PATRON", None, "first", None, None)
+        .await
+        .unwrap();
+    let again = store
+        .grant_rank(acct, "BIO-PATRON", None, "second", None, None)
+        .await;
     assert!(is_conflict(&again), "expected Conflict, got {again:?}");
 
     // A different scope is a different assignment and is allowed.
@@ -80,8 +85,14 @@ async fn granting_an_already_held_rank_is_rejected_not_duplicated() {
     assert_eq!(active.len(), 2, "one global + one scoped");
 
     // After revocation the rank can be granted again.
-    store.revoke_rank(acct, "BIO-PATRON", None, "reset").await.unwrap();
-    store.grant_rank(acct, "BIO-PATRON", None, "again", None, None).await.unwrap();
+    store
+        .revoke_rank(acct, "BIO-PATRON", None, "reset")
+        .await
+        .unwrap();
+    store
+        .grant_rank(acct, "BIO-PATRON", None, "again", None, None)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -94,7 +105,15 @@ async fn concurrent_identical_grants_create_exactly_one_assignment() {
     for i in 0..16 {
         let s = store.clone();
         tasks.push(tokio::spawn(async move {
-            s.grant_rank(acct, "HAZMAT-VETERAN", None, &format!("racer {i}"), None, None).await
+            s.grant_rank(
+                acct,
+                "HAZMAT-VETERAN",
+                None,
+                &format!("racer {i}"),
+                None,
+                None,
+            )
+            .await
         }));
     }
     let mut ok = 0;
@@ -124,7 +143,14 @@ async fn grant_validates_expiry_and_account() {
     let acct = account(&store, "validate_me").await;
 
     let past = store
-        .grant_rank(acct, "BIO-PATRON", None, "x", Some(Utc::now() - Duration::hours(1)), None)
+        .grant_rank(
+            acct,
+            "BIO-PATRON",
+            None,
+            "x",
+            Some(Utc::now() - Duration::hours(1)),
+            None,
+        )
         .await;
     assert!(matches!(past, Err(CoreError::Validation(_))), "{past:?}");
 
@@ -141,7 +167,10 @@ async fn expired_assignment_is_closed_and_does_not_block_regrant() {
     let acct = account(&store, "temp_holder").await;
 
     let exp = Utc::now() + Duration::milliseconds(900);
-    store.grant_rank(acct, "BIO-PATRON", None, "temp", Some(exp), None).await.unwrap();
+    store
+        .grant_rank(acct, "BIO-PATRON", None, "temp", Some(exp), None)
+        .await
+        .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 
     // The expired row is still "open" in the table until maintenance or the next grant.
@@ -151,17 +180,25 @@ async fn expired_assignment_is_closed_and_does_not_block_regrant() {
         .iter()
         .any(|i| i.kind == RankIntegrityIssueKind::ExpiredNotClosed));
 
-    store.grant_rank(acct, "BIO-PATRON", None, "renewed", None, None).await.unwrap();
+    store
+        .grant_rank(acct, "BIO-PATRON", None, "renewed", None, None)
+        .await
+        .unwrap();
 
     let rows = store.list_player_ranks(acct).await.unwrap();
     let patron: Vec<_> = rows.iter().filter(|r| r.rank_id == "BIO-PATRON").collect();
     assert_eq!(patron.len(), 2, "history keeps the expired row");
     assert_eq!(patron.iter().filter(|r| r.revoked_at.is_none()).count(), 1);
     let closed = patron.iter().find(|r| r.revoked_at.is_some()).unwrap();
-    assert_eq!(closed.revoked_at, closed.expires_at, "closed at its real expiry time");
+    assert_eq!(
+        closed.revoked_at, closed.expires_at,
+        "closed at its real expiry time"
+    );
 
     let audit = store.list_rank_audit(acct, 50).await.unwrap();
-    assert!(audit.iter().any(|e| e.action == "expire" && e.rank_id == "BIO-PATRON"));
+    assert!(audit
+        .iter()
+        .any(|e| e.action == "expire" && e.rank_id == "BIO-PATRON"));
     assert!(store.check_rank_integrity().await.unwrap().is_consistent());
 }
 
@@ -171,7 +208,14 @@ async fn expire_stale_ranks_is_idempotent() {
     let store = open(&db, 2).await;
     let acct = account(&store, "sweep_me").await;
     store
-        .grant_rank(acct, "BIO-PATRON", None, "t", Some(Utc::now() + Duration::milliseconds(600)), None)
+        .grant_rank(
+            acct,
+            "BIO-PATRON",
+            None,
+            "t",
+            Some(Utc::now() + Duration::milliseconds(600)),
+            None,
+        )
         .await
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
@@ -184,12 +228,34 @@ async fn scoped_revoke_only_touches_the_requested_scope_and_audits_it() {
     let db = TempDb::new();
     let store = open(&db, 2).await;
     let acct = account(&store, "scoped_rev").await;
-    store.grant_rank(acct, "FIELD-OPERATIVE", None, "g", None, None).await.unwrap();
-    store.grant_rank(acct, "FIELD-OPERATIVE", None, "s1", None, Some("sector-01-alpha")).await.unwrap();
-    store.grant_rank(acct, "FIELD-OPERATIVE", None, "s2", None, Some("sector-02")).await.unwrap();
+    store
+        .grant_rank(acct, "FIELD-OPERATIVE", None, "g", None, None)
+        .await
+        .unwrap();
+    store
+        .grant_rank(
+            acct,
+            "FIELD-OPERATIVE",
+            None,
+            "s1",
+            None,
+            Some("sector-01-alpha"),
+        )
+        .await
+        .unwrap();
+    store
+        .grant_rank(acct, "FIELD-OPERATIVE", None, "s2", None, Some("sector-02"))
+        .await
+        .unwrap();
 
     let n = store
-        .revoke_rank_scoped(acct, "FIELD-OPERATIVE", &RankScopeFilter::Server("sector-02".into()), None, "r")
+        .revoke_rank_scoped(
+            acct,
+            "FIELD-OPERATIVE",
+            &RankScopeFilter::Server("sector-02".into()),
+            None,
+            "r",
+        )
         .await
         .unwrap();
     assert_eq!(n, 1);
@@ -202,7 +268,9 @@ async fn scoped_revoke_only_touches_the_requested_scope_and_audits_it() {
         .map(|r| r.scope_server_id)
         .collect();
     assert_eq!(still_active.len(), 2);
-    assert!(still_active.contains(&None) && still_active.contains(&Some("sector-01-alpha".to_string())));
+    assert!(
+        still_active.contains(&None) && still_active.contains(&Some("sector-01-alpha".to_string()))
+    );
 
     // The audit row records the scope that was actually revoked (it used to be NULL).
     let audit = store.list_rank_audit(acct, 50).await.unwrap();
@@ -214,10 +282,16 @@ async fn scoped_revoke_only_touches_the_requested_scope_and_audits_it() {
         .await
         .unwrap();
     assert_eq!(n, 1);
-    let n = store.revoke_rank(acct, "FIELD-OPERATIVE", None, "rest").await.unwrap();
+    let n = store
+        .revoke_rank(acct, "FIELD-OPERATIVE", None, "rest")
+        .await
+        .unwrap();
     assert_eq!(n, 1, "unscoped revoke closes whatever remains");
     assert_eq!(
-        store.revoke_rank(acct, "FIELD-OPERATIVE", None, "none left").await.unwrap(),
+        store
+            .revoke_rank(acct, "FIELD-OPERATIVE", None, "none left")
+            .await
+            .unwrap(),
         0
     );
 }
@@ -247,7 +321,11 @@ async fn bootstrap_claim_succeeds_exactly_once_under_concurrency() {
 
     // No orphan accounts from the losers, and exactly one OVERSEER assignment exists.
     let accounts = store.list_accounts(100).await.unwrap();
-    assert_eq!(accounts.len(), 1, "losing claims must not leave accounts behind");
+    assert_eq!(
+        accounts.len(),
+        1,
+        "losing claims must not leave accounts behind"
+    );
     let overseers: Vec<_> = store
         .list_player_ranks(winners[0].id)
         .await
@@ -282,7 +360,10 @@ async fn failed_bootstrap_claim_does_not_burn_the_marker_or_leave_orphans() {
     assert!(matches!(bad, Err(CoreError::Validation(_))), "{bad:?}");
 
     let state = store.bootstrap_state(OVERSEER).await.unwrap();
-    assert!(state.is_open(), "a failed attempt must leave bootstrap open: {state:?}");
+    assert!(
+        state.is_open(),
+        "a failed attempt must leave bootstrap open: {state:?}"
+    );
     assert_eq!(store.list_accounts(10).await.unwrap().len(), 1);
 
     store
@@ -300,17 +381,26 @@ async fn bootstrap_stays_closed_after_the_overseer_is_revoked() {
         .await
         .unwrap();
 
-    store.revoke_rank(boss.id, OVERSEER, None, "demoted").await.unwrap();
+    store
+        .revoke_rank(boss.id, OVERSEER, None, "demoted")
+        .await
+        .unwrap();
     let state = store.bootstrap_state(OVERSEER).await.unwrap();
     assert_eq!(state.active_holders, 0);
-    assert!(!state.is_open(), "revoking the Overseer must not reopen a network-reachable claim");
+    assert!(
+        !state.is_open(),
+        "revoking the Overseer must not reopen a network-reachable claim"
+    );
 
     let second = store
         .claim_initial_overseer("usurper", "hash", "RECON-ASSET", OVERSEER)
         .await;
     assert!(is_conflict(&second), "{second:?}");
     // Recovery path: console-level grant still works.
-    store.grant_rank(boss.id, OVERSEER, None, "console recovery", None, None).await.unwrap();
+    store
+        .grant_rank(boss.id, OVERSEER, None, "console recovery", None, None)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -320,7 +410,10 @@ async fn state_survives_restart_and_migrations_are_not_reapplied() {
     {
         let store = open(&db, 2).await;
         acct = account(&store, "persistent_one").await;
-        store.grant_rank(acct, "BIO-PATRON", None, "p", None, None).await.unwrap();
+        store
+            .grant_rank(acct, "BIO-PATRON", None, "p", None, None)
+            .await
+            .unwrap();
     }
     let audit_before;
     {
@@ -330,7 +423,10 @@ async fn state_survives_restart_and_migrations_are_not_reapplied() {
         assert_eq!(ranks.iter().filter(|r| r.revoked_at.is_none()).count(), 2);
     }
     let store = open(&db, 2).await;
-    assert_eq!(store.list_rank_audit(acct, 100).await.unwrap().len(), audit_before);
+    assert_eq!(
+        store.list_rank_audit(acct, 100).await.unwrap().len(),
+        audit_before
+    );
 
     let pool = SqlitePool::connect(&db.url()).await.unwrap();
     let versions: Vec<i64> = sqlx::query("SELECT version FROM schema_migrations ORDER BY version")
@@ -351,7 +447,11 @@ async fn build_legacy_db(db: &TempDb) -> (Uuid, Uuid) {
         .connect(&db.url())
         .await
         .unwrap();
-    for stmt in LEGACY_SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+    for stmt in LEGACY_SCHEMA
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         sqlx::query(stmt).execute(&pool).await.unwrap();
     }
     let boss = Uuid::now_v7();
@@ -371,7 +471,12 @@ async fn build_legacy_db(db: &TempDb) -> (Uuid, Uuid) {
         .await
         .unwrap();
     }
-    let insert = |rank: &'static str, granted_days_ago: i64, expires: Option<i64>, account: Uuid, scope: Option<&'static str>, reason: &'static str| {
+    let insert = |rank: &'static str,
+                  granted_days_ago: i64,
+                  expires: Option<i64>,
+                  account: Uuid,
+                  scope: Option<&'static str>,
+                  reason: &'static str| {
         let pool = pool.clone();
         async move {
             sqlx::query(
@@ -422,7 +527,10 @@ async fn migration_repairs_a_legacy_database_without_losing_authority() {
         active_overseers[0].expires_at.is_none(),
         "the permanent grant must survive over the temporary one"
     );
-    assert_eq!(active_overseers[0].reason, "web bootstrap", "earliest permanent grant wins");
+    assert_eq!(
+        active_overseers[0].reason, "web bootstrap",
+        "earliest permanent grant wins"
+    );
     assert_eq!(
         boss_ranks.iter().filter(|r| r.rank_id == OVERSEER).count(),
         3,
@@ -434,18 +542,33 @@ async fn migration_repairs_a_legacy_database_without_losing_authority() {
         .iter()
         .filter(|r| r.rank_id == "BIO-PATRON" && r.revoked_at.is_none())
         .collect();
-    assert_eq!(patron_active.len(), 2, "longest-lived global grant + the separate scoped grant");
+    assert_eq!(
+        patron_active.len(),
+        2,
+        "longest-lived global grant + the separate scoped grant"
+    );
     assert!(patron_active.iter().any(|r| r.reason == "long"));
     assert!(patron_active.iter().any(|r| r.reason == "scoped"));
     assert!(!patron_active.iter().any(|r| r.reason == "short"));
 
-    let recon = other_ranks.iter().find(|r| r.rank_id == "RECON-ASSET").unwrap();
-    assert_eq!(recon.revoked_at, recon.expires_at, "expired row closed at its expiry");
+    let recon = other_ranks
+        .iter()
+        .find(|r| r.rank_id == "RECON-ASSET")
+        .unwrap();
+    assert_eq!(
+        recon.revoked_at, recon.expires_at,
+        "expired row closed at its expiry"
+    );
 
     // Every repair is in the audit trail with the migration named.
     let boss_audit = store.list_rank_audit(boss, 50).await.unwrap();
-    assert_eq!(boss_audit.iter().filter(|e| e.action == "dedupe").count(), 2);
-    assert!(boss_audit.iter().all(|e| e.action != "dedupe" || e.reason.contains("migration 0002")));
+    assert_eq!(
+        boss_audit.iter().filter(|e| e.action == "dedupe").count(),
+        2
+    );
+    assert!(boss_audit
+        .iter()
+        .all(|e| e.action != "dedupe" || e.reason.contains("migration 0002")));
 
     // The bootstrap is recorded as claimed so it cannot be re-run over the network.
     let state = store.bootstrap_state(OVERSEER).await.unwrap();
@@ -453,16 +576,25 @@ async fn migration_repairs_a_legacy_database_without_losing_authority() {
     assert_eq!(state.claimed_by, Some(boss));
 
     let report = store.check_rank_integrity().await.unwrap();
-    assert!(report.is_consistent(), "issues after repair: {:?}", report.issues);
+    assert!(
+        report.is_consistent(),
+        "issues after repair: {:?}",
+        report.issues
+    );
 
     // And the guarantee is now structural: a duplicate cannot be inserted any more.
-    let dup = store.grant_rank(boss, OVERSEER, None, "again", None, None).await;
+    let dup = store
+        .grant_rank(boss, OVERSEER, None, "again", None, None)
+        .await;
     assert!(is_conflict(&dup), "{dup:?}");
 
     // Re-opening is a no-op: nothing is repaired twice.
     drop(store);
     let store = open(&db, 4).await;
-    assert_eq!(store.list_rank_audit(boss, 50).await.unwrap().len(), boss_audit.len());
+    assert_eq!(
+        store.list_rank_audit(boss, 50).await.unwrap().len(),
+        boss_audit.len()
+    );
 }
 
 #[tokio::test]
@@ -480,7 +612,10 @@ async fn integrity_scan_reports_corruption_that_bypasses_the_application() {
         .connect(&db.url())
         .await
         .unwrap();
-    sqlx::query("DROP INDEX ux_player_ranks_active").execute(&pool).await.unwrap();
+    sqlx::query("DROP INDEX ux_player_ranks_active")
+        .execute(&pool)
+        .await
+        .unwrap();
     for _ in 0..2 {
         sqlx::query(
             "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
@@ -493,7 +628,10 @@ async fn integrity_scan_reports_corruption_that_bypasses_the_application() {
         .await
         .unwrap();
     }
-    sqlx::query("PRAGMA foreign_keys = OFF").execute(&pool).await.unwrap();
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO player_ranks (assignment_id, account_id, rank_id, granted_by, reason, granted_at, expires_at, revoked_at, scope_server_id)
          VALUES (?, ?, 'BIO-PATRON', NULL, 'ghost', ?, NULL, NULL, NULL)",
@@ -509,9 +647,18 @@ async fn integrity_scan_reports_corruption_that_bypasses_the_application() {
     let store = SqliteStore::connect(&db.url(), 2).await.unwrap();
     let report = store.check_rank_integrity().await.unwrap();
     let kinds: Vec<_> = report.issues.iter().map(|i| i.kind).collect();
-    assert!(kinds.contains(&RankIntegrityIssueKind::DuplicateActiveAssignment), "{kinds:?}");
-    assert!(kinds.contains(&RankIntegrityIssueKind::OrphanedAssignment), "{kinds:?}");
-    assert!(kinds.contains(&RankIntegrityIssueKind::BootstrapMarkerMissing), "{kinds:?}");
+    assert!(
+        kinds.contains(&RankIntegrityIssueKind::DuplicateActiveAssignment),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.contains(&RankIntegrityIssueKind::OrphanedAssignment),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.contains(&RankIntegrityIssueKind::BootstrapMarkerMissing),
+        "{kinds:?}"
+    );
     assert!(!report.is_consistent());
 }
 
@@ -519,12 +666,29 @@ async fn integrity_scan_reports_corruption_that_bypasses_the_application() {
 async fn usernames_are_validated_at_creation() {
     let db = TempDb::new();
     let store = open(&db, 2).await;
-    for bad in ["ab", "has space", "semi;colon", "new\nline", "x".repeat(25).as_str(), "émile"] {
+    for bad in [
+        "ab",
+        "has space",
+        "semi;colon",
+        "new\nline",
+        "x".repeat(25).as_str(),
+        "émile",
+    ] {
         let r = store.create_account(bad, "hash", "RECON-ASSET").await;
-        assert!(matches!(r, Err(CoreError::Validation(_))), "`{bad}` accepted: {r:?}");
+        assert!(
+            matches!(r, Err(CoreError::Validation(_))),
+            "`{bad}` accepted: {r:?}"
+        );
     }
-    let dup_a = store.create_account("CaseTest", "hash", "RECON-ASSET").await;
+    let dup_a = store
+        .create_account("CaseTest", "hash", "RECON-ASSET")
+        .await;
     assert!(dup_a.is_ok());
-    let dup_b = store.create_account("casetest", "hash", "RECON-ASSET").await;
-    assert!(is_conflict(&dup_b), "usernames are case-insensitively unique: {dup_b:?}");
+    let dup_b = store
+        .create_account("casetest", "hash", "RECON-ASSET")
+        .await;
+    assert!(
+        is_conflict(&dup_b),
+        "usernames are case-insensitively unique: {dup_b:?}"
+    );
 }

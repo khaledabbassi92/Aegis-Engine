@@ -270,7 +270,14 @@ export interface CommandOutput {
 }
 
 export interface BootstrapStatusResponse {
+  /** Someone currently holds the OVERSEER rank. */
   has_overseer: boolean;
+  /**
+   * The one-time claim can still be made. Differs from `!has_overseer` once the claim has been
+   * used (e.g. the Overseer was later revoked): then the claim stays closed. Absent on servers
+   * that predate this field.
+   */
+  bootstrap_open?: boolean;
   server_id: string;
   display_name: string;
 }

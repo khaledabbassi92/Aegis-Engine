@@ -91,9 +91,16 @@ impl Rig {
     }
 
     async fn user(&self, name: &str, ranks: &[&str]) -> CommandCaller {
-        let acct = self.store.create_account(name, "hash", "RECON-ASSET").await.unwrap();
+        let acct = self
+            .store
+            .create_account(name, "hash", "RECON-ASSET")
+            .await
+            .unwrap();
         for r in ranks {
-            self.store.grant_rank(acct.id, r, None, "test setup", None, None).await.unwrap();
+            self.store
+                .grant_rank(acct.id, r, None, "test setup", None, None)
+                .await
+                .unwrap();
         }
         CommandCaller {
             account_id: Some(acct.id),
@@ -133,10 +140,22 @@ async fn inspect_separates_direct_from_inherited_authority() {
     assert!(direct_at < inherited_at);
     let direct = &t[direct_at..inherited_at];
     let inherited = &t[inherited_at..];
-    assert!(direct.contains("SITE-DIRECTOR") && direct.contains("RECON-ASSET"), "{t}");
-    assert!(!direct.contains("SECTOR-WARDEN"), "inherited rank leaked into direct list:\n{t}");
-    assert!(inherited.contains("SECTOR-WARDEN") && inherited.contains("SITE-DIRECTOR -> SECTOR-WARDEN"), "{t}");
-    assert!(t.contains("Staff authority: SITE-DIRECTOR (priority 800)"), "{t}");
+    assert!(
+        direct.contains("SITE-DIRECTOR") && direct.contains("RECON-ASSET"),
+        "{t}"
+    );
+    assert!(
+        !direct.contains("SECTOR-WARDEN"),
+        "inherited rank leaked into direct list:\n{t}"
+    );
+    assert!(
+        inherited.contains("SECTOR-WARDEN") && inherited.contains("SITE-DIRECTOR -> SECTOR-WARDEN"),
+        "{t}"
+    );
+    assert!(
+        t.contains("Staff authority: SITE-DIRECTOR (priority 800)"),
+        "{t}"
+    );
 }
 
 #[tokio::test]
@@ -144,7 +163,12 @@ async fn inspect_lists_revoked_history_separately() {
     let rig = Rig::new().await;
     let console = CommandCaller::console();
     rig.user("hist_user", &["BIO-PATRON"]).await;
-    rig.run(&console, "/rank revoke hist_user BIO-PATRON --confirm cleanup").await.unwrap();
+    rig.run(
+        &console,
+        "/rank revoke hist_user BIO-PATRON --confirm cleanup",
+    )
+    .await
+    .unwrap();
     let t = text(&rig.run(&console, "/rank inspect hist_user").await.unwrap());
     let now_in_force = &t[..t.find("NOT IN FORCE").expect("history section")];
     assert!(!now_in_force.contains("BIO-PATRON"), "{t}");
@@ -157,21 +181,32 @@ async fn duplicate_grant_is_refused_clearly_including_dry_run() {
     let console = CommandCaller::console();
     rig.user("dup_user", &[]).await;
 
-    rig.run(&console, "/rank grant dup_user BIO-PATRON perm global first").await.unwrap();
+    rig.run(
+        &console,
+        "/rank grant dup_user BIO-PATRON perm global first",
+    )
+    .await
+    .unwrap();
     for line in [
         "/rank grant dup_user BIO-PATRON perm global second",
         "/rank grant dup_user BIO-PATRON perm global second --dry-run",
     ] {
         match rig.run(&console, line).await {
             Err(CoreError::Conflict(m)) => {
-                assert!(m.contains("already holds `BIO-PATRON`") && m.contains("Revoke it first"), "{m}")
+                assert!(
+                    m.contains("already holds `BIO-PATRON`") && m.contains("Revoke it first"),
+                    "{m}"
+                )
             }
             other => panic!("`{line}` should conflict, got {other:?}"),
         }
     }
     // Different scope is fine and the note explains the scope.
     let out = rig
-        .run(&console, "/rank grant dup_user BIO-PATRON perm sector-02 elsewhere")
+        .run(
+            &console,
+            "/rank grant dup_user BIO-PATRON perm sector-02 elsewhere",
+        )
         .await
         .unwrap();
     assert!(text(&out).contains("not this shard"), "{}", text(&out));
@@ -186,18 +221,25 @@ async fn subcommands_need_their_own_permission() {
     let director = rig.user("director", &["SITE-DIRECTOR"]).await;
 
     // A plain player cannot use /rank at all.
-    assert!(matches!(rig.run(&player, "/rank list").await, Err(CoreError::Forbidden(n)) if n == "mod.inspect"));
+    assert!(
+        matches!(rig.run(&player, "/rank list").await, Err(CoreError::Forbidden(n)) if n == "mod.inspect")
+    );
 
     // A Watch Officer can inspect/explain but not audit, grant, revoke, diagnose or sweep.
     rig.run(&officer, "/rank list").await.unwrap();
     rig.run(&officer, "/rank tree").await.unwrap();
     rig.run(&officer, "/rank inspect target_one").await.unwrap();
-    rig.run(&officer, "/rank explain target_one mod.warn").await.unwrap();
+    rig.run(&officer, "/rank explain target_one mod.warn")
+        .await
+        .unwrap();
     for (line, node) in [
         ("/rank audit target_one", "admin.rank.audit"),
         ("/rank diagnose", "admin.rank.audit"),
         ("/rank grant target_one BIO-PATRON", "admin.rank.grant"),
-        ("/rank revoke target_one BIO-PATRON --confirm", "admin.rank.revoke"),
+        (
+            "/rank revoke target_one BIO-PATRON --confirm",
+            "admin.rank.revoke",
+        ),
         ("/rank sweep --confirm", "admin.rank.revoke"),
         ("/rank frobnicate", "admin.rank.grant"),
     ] {
@@ -210,7 +252,9 @@ async fn subcommands_need_their_own_permission() {
     // A Site Director has all of them.
     rig.run(&director, "/rank audit target_one").await.unwrap();
     rig.run(&director, "/rank diagnose").await.unwrap();
-    rig.run(&director, "/rank grant target_one BIO-PATRON").await.unwrap();
+    rig.run(&director, "/rank grant target_one BIO-PATRON")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -225,27 +269,45 @@ async fn hierarchy_blocks_escalation_and_scoped_revoke_is_exact() {
         Err(CoreError::Forbidden(_))
     ));
     assert!(matches!(
-        rig.run(&director, "/rank grant subject SITE-DIRECTOR").await,
+        rig.run(&director, "/rank grant subject SITE-DIRECTOR")
+            .await,
         Err(CoreError::Forbidden(_))
     ));
-    rig.run(&director, "/rank grant subject SECTOR-WARDEN").await.unwrap();
+    rig.run(&director, "/rank grant subject SECTOR-WARDEN")
+        .await
+        .unwrap();
 
-    rig.run(&console, "/rank grant subject BIO-PATRON perm global g").await.unwrap();
-    rig.run(&console, "/rank grant subject BIO-PATRON perm sector-02 s").await.unwrap();
+    rig.run(&console, "/rank grant subject BIO-PATRON perm global g")
+        .await
+        .unwrap();
+    rig.run(&console, "/rank grant subject BIO-PATRON perm sector-02 s")
+        .await
+        .unwrap();
 
     // Revoke requires --confirm; dry-run reports the exact count.
     assert!(matches!(
-        rig.run(&director, "/rank revoke subject BIO-PATRON scope=sector-02").await,
+        rig.run(&director, "/rank revoke subject BIO-PATRON scope=sector-02")
+            .await,
         Err(CoreError::Validation(_))
     ));
     let preview = rig
-        .run(&director, "/rank revoke subject BIO-PATRON scope=sector-02 --dry-run")
+        .run(
+            &director,
+            "/rank revoke subject BIO-PATRON scope=sector-02 --dry-run",
+        )
         .await
         .unwrap();
-    assert!(text(&preview).contains("revoke 1 active"), "{}", text(&preview));
+    assert!(
+        text(&preview).contains("revoke 1 active"),
+        "{}",
+        text(&preview)
+    );
 
     let out = rig
-        .run(&director, "/rank revoke subject BIO-PATRON scope=sector-02 --confirm moved")
+        .run(
+            &director,
+            "/rank revoke subject BIO-PATRON scope=sector-02 --confirm moved",
+        )
         .await
         .unwrap();
     assert!(text(&out).contains("Revoked 1") && text(&out).contains("sector-02"));
@@ -254,12 +316,17 @@ async fn hierarchy_blocks_escalation_and_scoped_revoke_is_exact() {
     let t = text(&rig.run(&console, "/rank inspect subject").await.unwrap());
     assert!(t.contains("BIO-PATRON") && t.contains("global"), "{t}");
     assert!(matches!(
-        rig.run(&director, "/rank revoke subject BIO-PATRON scope=sector-02 --confirm").await,
+        rig.run(
+            &director,
+            "/rank revoke subject BIO-PATRON scope=sector-02 --confirm"
+        )
+        .await,
         Err(CoreError::NotFound(_))
     ));
     // Cannot revoke a rank at or above your own level.
     assert!(matches!(
-        rig.run(&director, "/rank revoke subject OVERSEER --confirm").await,
+        rig.run(&director, "/rank revoke subject OVERSEER --confirm")
+            .await,
         Err(CoreError::Forbidden(_)) | Err(CoreError::NotFound(_))
     ));
 }
@@ -271,17 +338,42 @@ async fn explain_reports_allow_and_deny_with_reasons() {
     rig.user("the_boss", &["OVERSEER"]).await;
     rig.user("the_intern", &["WATCH-OFFICER"]).await;
 
-    let t = text(&rig.run(&console, "/rank explain the_boss admin.rank.grant").await.unwrap());
-    assert!(t.contains("RESULT: ALLOWED") && t.contains("rule `*` of OVERSEER"), "{t}");
+    let t = text(
+        &rig.run(&console, "/rank explain the_boss admin.rank.grant")
+            .await
+            .unwrap(),
+    );
+    assert!(
+        t.contains("RESULT: ALLOWED") && t.contains("rule `*` of OVERSEER"),
+        "{t}"
+    );
     assert!(t.contains("staff-restricted"), "{t}");
 
-    let t = text(&rig.run(&console, "/rank explain the_intern admin.rank.grant").await.unwrap());
-    assert!(t.contains("RESULT: DENIED") && t.contains("no rank in force carries a matching rule"), "{t}");
+    let t = text(
+        &rig.run(&console, "/rank explain the_intern admin.rank.grant")
+            .await
+            .unwrap(),
+    );
+    assert!(
+        t.contains("RESULT: DENIED") && t.contains("no rank in force carries a matching rule"),
+        "{t}"
+    );
 
-    let t = text(&rig.run(&console, "/rank explain the_boss mod.warn").await.unwrap());
-    assert!(t.contains("Other rules that matched") && t.contains("inherited"), "{t}");
+    let t = text(
+        &rig.run(&console, "/rank explain the_boss mod.warn")
+            .await
+            .unwrap(),
+    );
+    assert!(
+        t.contains("Other rules that matched") && t.contains("inherited"),
+        "{t}"
+    );
 
-    let t = text(&rig.run(&console, "/rank effective the_intern mod.").await.unwrap());
+    let t = text(
+        &rig.run(&console, "/rank effective the_intern mod.")
+            .await
+            .unwrap(),
+    );
     assert!(t.contains("mod.kick") && !t.contains("admin."), "{t}");
 }
 
@@ -290,11 +382,17 @@ async fn tree_and_manageable_render_the_hierarchy() {
     let rig = Rig::new().await;
     let console = CommandCaller::console();
     let t = text(&rig.run(&console, "/rank tree").await.unwrap());
-    assert!(t.contains("STAFF AUTHORITY") && t.contains("OVERSEER") && t.contains("inherits:"), "{t}");
+    assert!(
+        t.contains("STAFF AUTHORITY") && t.contains("OVERSEER") && t.contains("inherits:"),
+        "{t}"
+    );
 
     let director = rig.user("director", &["SITE-DIRECTOR"]).await;
     let t = text(&rig.run(&director, "/rank manageable").await.unwrap());
-    assert!(t.contains("SECTOR-WARDEN") && !t.contains("OVERSEER") && !t.contains("SITE-DIRECTOR"), "{t}");
+    assert!(
+        t.contains("SECTOR-WARDEN") && !t.contains("OVERSEER") && !t.contains("SITE-DIRECTOR"),
+        "{t}"
+    );
 }
 
 #[tokio::test]
@@ -315,10 +413,28 @@ async fn diagnose_and_sweep_work_end_to_end() {
     assert!(t.contains("Closed 0"), "{t}");
 
     // An assignment of a rank the content does not define is surfaced, not hidden.
-    let acct = rig.store.get_account_by_username("some_player").await.unwrap().unwrap();
-    rig.store.grant_rank(acct.id, "LEGACY-RANK-GONE", None, "old", None, None).await.unwrap();
+    let acct = rig
+        .store
+        .get_account_by_username("some_player")
+        .await
+        .unwrap()
+        .unwrap();
+    rig.store
+        .grant_rank(acct.id, "LEGACY-RANK-GONE", None, "old", None, None)
+        .await
+        .unwrap();
     let t = text(&rig.run(&console, "/rank diagnose").await.unwrap());
-    assert!(t.contains("UnknownRank") && t.contains("LEGACY-RANK-GONE"), "{t}");
-    let t = text(&rig.run(&console, "/rank inspect some_player").await.unwrap());
-    assert!(t.contains("LEGACY-RANK-GONE") && t.contains("grants nothing"), "{t}");
+    assert!(
+        t.contains("UnknownRank") && t.contains("LEGACY-RANK-GONE"),
+        "{t}"
+    );
+    let t = text(
+        &rig.run(&console, "/rank inspect some_player")
+            .await
+            .unwrap(),
+    );
+    assert!(
+        t.contains("LEGACY-RANK-GONE") && t.contains("grants nothing"),
+        "{t}"
+    );
 }

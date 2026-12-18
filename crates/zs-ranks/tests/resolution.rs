@@ -43,10 +43,17 @@ fn overseer_directly_held_staff_chain_is_inherited() {
     assert_eq!(
         inherited,
         vec![
-            ("SITE-DIRECTOR", vec!["OVERSEER".to_string(), "SITE-DIRECTOR".into()]),
+            (
+                "SITE-DIRECTOR",
+                vec!["OVERSEER".to_string(), "SITE-DIRECTOR".into()]
+            ),
             (
                 "SECTOR-WARDEN",
-                vec!["OVERSEER".to_string(), "SITE-DIRECTOR".into(), "SECTOR-WARDEN".into()]
+                vec![
+                    "OVERSEER".to_string(),
+                    "SITE-DIRECTOR".into(),
+                    "SECTOR-WARDEN".into()
+                ]
             ),
             (
                 "WATCH-OFFICER",
@@ -72,9 +79,19 @@ fn directly_held_lower_rank_is_not_reported_as_inherited_only() {
         Utc::now(),
         SERVER,
     );
-    let warden = report.resolved.iter().find(|r| r.rank_id == "SECTOR-WARDEN").unwrap();
-    assert!(warden.is_direct(), "an explicit assignment must show as direct even if also inherited");
-    assert!(!warden.inherited_via.is_empty(), "but its inheritance path is still reported");
+    let warden = report
+        .resolved
+        .iter()
+        .find(|r| r.rank_id == "SECTOR-WARDEN")
+        .unwrap();
+    assert!(
+        warden.is_direct(),
+        "an explicit assignment must show as direct even if also inherited"
+    );
+    assert!(
+        !warden.inherited_via.is_empty(),
+        "but its inheritance path is still reported"
+    );
 }
 
 #[test]
@@ -87,7 +104,11 @@ fn duplicate_active_rows_collapse_to_one_rank_with_two_grants() {
         Utc::now(),
         SERVER,
     );
-    let ov: Vec<_> = report.resolved.iter().filter(|r| r.rank_id == "OVERSEER").collect();
+    let ov: Vec<_> = report
+        .resolved
+        .iter()
+        .filter(|r| r.rank_id == "OVERSEER")
+        .collect();
     assert_eq!(ov.len(), 1);
     assert_eq!(ov[0].direct.len(), 2);
 }
@@ -110,12 +131,19 @@ fn inactive_assignments_are_classified() {
         now,
         SERVER,
     );
-    let reasons: Vec<_> = report.inactive.iter().map(|i| (i.assignment.rank_id.as_str(), i.reason)).collect();
+    let reasons: Vec<_> = report
+        .inactive
+        .iter()
+        .map(|i| (i.assignment.rank_id.as_str(), i.reason))
+        .collect();
     assert!(reasons.contains(&("SITE-DIRECTOR", InactiveReason::Revoked)));
     assert!(reasons.contains(&("SECTOR-WARDEN", InactiveReason::Expired)));
     assert!(reasons.contains(&("WATCH-OFFICER", InactiveReason::ScopedToOtherServer)));
     assert_eq!(report.unknown_rank_ids, vec!["NOT-A-REAL-RANK".to_string()]);
-    assert_eq!(report.highest_staff_priority, None, "nothing staff-level is in force");
+    assert_eq!(
+        report.highest_staff_priority, None,
+        "nothing staff-level is in force"
+    );
 }
 
 #[test]
@@ -130,7 +158,10 @@ fn explain_names_the_deciding_rule_and_inheritance_path() {
     assert_eq!(e.decision, PermissionDecision::Allowed);
     assert_eq!(e.considered[0].rank_id, "OVERSEER");
     assert_eq!(e.considered[0].rule_node, "*");
-    assert!(e.considered.iter().any(|c| c.rank_id == "SITE-DIRECTOR" && c.rule_node == "admin.rank.grant"));
+    assert!(e
+        .considered
+        .iter()
+        .any(|c| c.rank_id == "SITE-DIRECTOR" && c.rule_node == "admin.rank.grant"));
     assert!(e.staff_restricted);
 
     // Allowed purely by inheritance: a SITE-DIRECTOR gets mod.warn from WATCH-OFFICER.
@@ -215,7 +246,10 @@ fn explain_handles_deny_priority_and_scope_like_enforcement() {
 
     // A rule scoped to another server is reported as ignored, not silently dropped.
     let e = reg.explain_permission(&[assign("LOW")], "mod.local", now, SERVER);
-    assert!(e.ignored.iter().any(|i| i.rule_node == "mod.local" && i.reason.contains("sector-99")));
+    assert!(e
+        .ignored
+        .iter()
+        .any(|i| i.rule_node == "mod.local" && i.reason.contains("sector-99")));
     let e2 = reg.explain_permission(&[assign("LOW")], "mod.local", now, "sector-99");
     assert!(e2.allowed);
 }
@@ -225,7 +259,10 @@ fn hierarchy_lines_show_the_staff_chain_in_order() {
     let reg = real_registry();
     let lines = reg.hierarchy_lines();
     let text = lines.join("\n");
-    let pos = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("`{needle}` missing:\n{text}"));
+    let pos = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("`{needle}` missing:\n{text}"))
+    };
     assert!(pos("STAFF AUTHORITY") < pos("PLAYER IDENTITY"));
     assert!(pos("OVERSEER") < pos("SITE-DIRECTOR"));
     assert!(pos("SITE-DIRECTOR") < pos("SECTOR-WARDEN"));
@@ -237,19 +274,37 @@ fn manageable_ranks_respect_the_staff_hierarchy() {
     let reg = real_registry();
     let now = Utc::now();
     let ids = |assignments: &[PlayerRankAssignment]| -> Vec<String> {
-        reg.manageable_ranks(assignments, now, SERVER).iter().map(|r| r.id.clone()).collect()
+        reg.manageable_ranks(assignments, now, SERVER)
+            .iter()
+            .map(|r| r.id.clone())
+            .collect()
     };
     let director = ids(&[assign("SITE-DIRECTOR")]);
     assert!(director.contains(&"SECTOR-WARDEN".to_string()));
     assert!(director.contains(&"BIO-PATRON".to_string()));
-    assert!(!director.contains(&"SITE-DIRECTOR".to_string()), "cannot manage own level");
-    assert!(!director.contains(&"OVERSEER".to_string()), "cannot escalate");
+    assert!(
+        !director.contains(&"SITE-DIRECTOR".to_string()),
+        "cannot manage own level"
+    );
+    assert!(
+        !director.contains(&"OVERSEER".to_string()),
+        "cannot escalate"
+    );
     assert!(ids(&[assign("OVERSEER")]).contains(&"SITE-DIRECTOR".to_string()));
 }
 
 const NODES: &[&str] = &[
-    "mod.warn", "mod.kick", "mod.ban.perm", "mod.ban.temp", "admin.rank.grant", "admin.rank.audit",
-    "admin.wave.control", "server.restart", "game.command.help", "nonexistent.node", "*",
+    "mod.warn",
+    "mod.kick",
+    "mod.ban.perm",
+    "mod.ban.temp",
+    "admin.rank.grant",
+    "admin.rank.audit",
+    "admin.wave.control",
+    "server.restart",
+    "game.command.help",
+    "nonexistent.node",
+    "*",
 ];
 
 proptest! {

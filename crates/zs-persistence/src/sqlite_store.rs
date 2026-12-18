@@ -353,7 +353,11 @@ impl PlatformStore for SqliteStore {
                 })?;
             }
             tx.commit().await.map_err(map_err)?;
-            tracing::info!(version = m.version, name = m.name, "applied sqlite migration");
+            tracing::info!(
+                version = m.version,
+                name = m.name,
+                "applied sqlite migration"
+            );
         }
         Ok(())
     }
@@ -893,13 +897,12 @@ impl PlatformStore for SqliteStore {
             });
         }
 
-        let ever_overseer: i64 = sqlx::query(
-            "SELECT COUNT(1) AS cnt FROM player_ranks WHERE rank_id = 'OVERSEER'",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_err)?
-        .get("cnt");
+        let ever_overseer: i64 =
+            sqlx::query("SELECT COUNT(1) AS cnt FROM player_ranks WHERE rank_id = 'OVERSEER'")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_err)?
+                .get("cnt");
         let marker = sqlx::query("SELECT 1 AS x FROM platform_state WHERE key = ?")
             .bind(INITIAL_OVERSEER_MARKER_KEY)
             .fetch_optional(&self.pool)

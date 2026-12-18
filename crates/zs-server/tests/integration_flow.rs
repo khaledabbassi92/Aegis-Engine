@@ -13,11 +13,13 @@ async fn setup_test_host() -> std::sync::Arc<GameServerHost> {
     let root_dir = manifest_dir.parent().unwrap().parent().unwrap();
     let content = ContentPack::load_from_dir(root_dir.join("config/content")).unwrap();
 
-    let mut cfg = ServerConfig::default();
-    cfg.database = DatabaseConfig {
-        backend: DatabaseBackend::Sqlite,
-        url: "sqlite::memory:".to_string(),
-        max_connections: 1,
+    let cfg = ServerConfig {
+        database: DatabaseConfig {
+            backend: DatabaseBackend::Sqlite,
+            url: "sqlite::memory:".to_string(),
+            max_connections: 1,
+        },
+        ..ServerConfig::default()
     };
 
     let store = std::sync::Arc::new(SqliteStore::connect("sqlite::memory:", 1).await.unwrap());

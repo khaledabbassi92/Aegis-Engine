@@ -113,3 +113,20 @@ Default listeners:
 | `/zombie spawn <ID> [count]` | `admin.zombie.spawn` | Spawn archetype (`DRONE`, `STALKER`, `BULWARK`, `BILE_CASTER`, `SYNAPSE_NODE`, `APEX_STRAIN`) |
 | `/announce <message>` | `admin.announce` | Broadcast priority announcement |
 | `/server info\|list\|reload\|shutdown` | `server.info` | Inspect shard, list registered shards, reload TOML content packs, or graceful shutdown (`--confirm`) |
+
+
+## Rank authority & operations
+
+See [`docs/RANK_AUTHORITY.md`](docs/RANK_AUTHORITY.md) for the rank model, the `/rank` command
+family (`inspect`, `explain`, `tree`, `diagnose`, ...), the one-time Overseer bootstrap and
+database upgrade notes, and [`docs/ENGINEERING_REPORT.md`](docs/ENGINEERING_REPORT.md) for the
+audit findings, changes and test results.
+
+Run the full verification (Postgres tests are skipped unless `ZS_TEST_POSTGRES_URL` is set):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets
+ZS_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres cargo test --workspace
+cargo run -p zs-server -- demo
+```
