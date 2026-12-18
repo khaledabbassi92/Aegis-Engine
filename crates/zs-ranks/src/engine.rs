@@ -7,8 +7,8 @@ use zs_core::{AccountId, AuthorityTier, CoreError, CoreResult, PermissionEffect}
 
 #[derive(Debug, Clone)]
 pub struct RankRegistry {
-    ranks: HashMap<String, RankDefinition>,
-    synergies: Vec<RankSynergyDefinition>,
+    pub(crate) ranks: HashMap<String, RankDefinition>,
+    pub(crate) synergies: Vec<RankSynergyDefinition>,
 }
 
 impl RankRegistry {
@@ -320,7 +320,7 @@ impl RankRegistry {
     }
 }
 
-fn permission_matches(pattern: &str, target: &str) -> bool {
+pub(crate) fn permission_matches(pattern: &str, target: &str) -> bool {
     if pattern == "*" || pattern == target {
         return true;
     }

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
 use zs_core::{CoreError, CoreResult, DifficultyPreset};
-use zs_persistence::PunishmentType;
+use zs_persistence::{PunishmentType, RankScopeFilter};
 use zs_progression::XpSource;
 
 pub fn register_builtin_commands(engine: &mut CommandEngine) {
@@ -344,15 +344,83 @@ impl RankCmd {
                 name: "rank".into(),
                 aliases: vec!["ranks".into()],
                 category: CommandCategory::Ranks,
-                permission: Some("admin.rank.grant".into()),
-                usage: "/rank <list|inspect|grant|revoke|audit> ...".into(),
-                description: "Manage configurable multi-rank clearances and audit logs.".into(),
-                cooldown_secs: 1,
+                // Baseline gate for every subcommand; each subcommand then requires its own,
+                // narrower node (see `RankCmd::required_permission`).
+                permission: Some("mod.inspect".into()),
+                usage: "/rank <list|tree|inspect|effective|explain|manageable|grant|revoke|audit|diagnose|sweep> ...".into(),
+                description: "Inspect, explain and manage rank authority.".into(),
+                // No blanket cooldown: diagnostics are usually run back-to-back (inspect, then
+                // explain). Mutations are duplicate-safe, `--confirm`-gated and audited, and the
+                // admin API applies a per-account token bucket.
+                cooldown_secs: 0,
                 requires_confirm: false,
             },
         }
     }
+
+    /// Permission a subcommand needs on top of the baseline. Unknown subcommands map to the
+    /// strictest node so that a typo can never widen access.
+    fn required_permission(sub: &str) -> Option<&'static str> {
+        match sub {
+            "list" | "tree" | "inspect" | "effective" | "explain" | "manageable" => None,
+            "audit" | "diagnose" => Some("admin.rank.audit"),
+            "grant" => Some("admin.rank.grant"),
+            "revoke" | "sweep" => Some("admin.rank.revoke"),
+            _ => Some("admin.rank.grant"),
+        }
+    }
 }
+
+/// Fails with `Forbidden(node)` unless the caller holds `node` (the server console always does).
+async fn require_permission(
+    caller: &CommandCaller,
+    ctx: &CommandContext,
+    node: &str,
+) -> CoreResult<()> {
+    if caller.source == crate::engine::CommandSource::Console {
+        return Ok(());
+    }
+    let actor_id = caller
+        .account_id
+        .ok_or_else(|| CoreError::Unauthorized("authenticated account required".into()))?;
+    let assignments = ctx.store.list_player_ranks(actor_id).await?;
+    let reg = ctx.ranks.read().await;
+    if reg.has_permission(&assignments, node, Utc::now(), ctx.server.server_id()) {
+        Ok(())
+    } else {
+        Err(CoreError::Forbidden(node.to_string()))
+    }
+}
+
+fn describe_lifetime(expires_at: Option<chrono::DateTime<Utc>>, now: chrono::DateTime<Utc>) -> String {
+    match expires_at {
+        None => "permanent".to_string(),
+        Some(e) => {
+            let left = e - now;
+            let human = if left.num_seconds() <= 0 {
+                "expired".to_string()
+            } else if left.num_days() >= 1 {
+                format!("{}d {}h left", left.num_days(), left.num_hours() % 24)
+            } else if left.num_hours() >= 1 {
+                format!("{}h {}m left", left.num_hours(), left.num_minutes() % 60)
+            } else {
+                format!("{}m left", left.num_minutes().max(0))
+            };
+            format!("until {} ({human})", e.format("%Y-%m-%d %H:%M UTC"))
+        }
+    }
+}
+
+async fn actor_label(ctx: &CommandContext, id: Option<zs_core::AccountId>) -> String {
+    match id {
+        None => "system/console".to_string(),
+        Some(id) => match ctx.store.get_account_by_id(id).await {
+            Ok(Some(a)) => a.username,
+            _ => format!("{}", &id.to_string()[..8]),
+        },
+    }
+}
+
 #[async_trait]
 impl CommandHandler for RankCmd {
     fn spec(&self) -> &CommandSpec {
@@ -369,6 +437,10 @@ impl CommandHandler for RankCmd {
             .first()
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_else(|| "list".into());
+        if let Some(node) = Self::required_permission(&sub) {
+            require_permission(caller, ctx, node).await?;
+        }
+        let server_id = ctx.server.server_id().to_string();
 
         match sub.as_str() {
             "list" => {
@@ -380,7 +452,12 @@ impl CommandHandler for RankCmd {
                         r.short_tag, r.id, r.authority_tier, r.priority, r.display_name
                     ));
                 }
+                lines.push("Use /rank tree for the inheritance hierarchy.".into());
                 Ok(CommandOutput::ok(lines))
+            }
+            "tree" => {
+                let reg = ctx.ranks.read().await;
+                Ok(CommandOutput::ok(reg.hierarchy_lines()))
             }
             "inspect" => {
                 let name = parsed.args.get(1).ok_or_else(|| {
@@ -388,22 +465,194 @@ impl CommandHandler for RankCmd {
                 })?;
                 let acct = resolve_target_account(ctx, name).await?;
                 let rows = ctx.store.list_player_ranks(acct.id).await?;
-                let mut lines = vec![format!("Rank Assignments for {}:", acct.username)];
-                for r in rows {
-                    let status = if r.revoked_at.is_some() {
-                        "REVOKED"
-                    } else if r.expires_at.map(|e| e <= Utc::now()).unwrap_or(false) {
-                        "EXPIRED"
-                    } else {
-                        "ACTIVE"
-                    };
+                let now = Utc::now();
+                let report = {
+                    let reg = ctx.ranks.read().await;
+                    reg.resolve_authority(acct.id, &rows, now, &server_id)
+                };
+
+                let mut lines = vec![format!(
+                    "Authority report for {} (account {}) on shard {}",
+                    acct.username, acct.id, server_id
+                )];
+                match (&report.highest_staff_rank, report.highest_staff_priority) {
+                    (Some(r), Some(p)) => {
+                        lines.push(format!("Staff authority: {r} (priority {p})"))
+                    }
+                    _ => lines.push("Staff authority: none".into()),
+                }
+
+                lines.push("DIRECT ASSIGNMENTS (in force):".into());
+                let mut any_direct = false;
+                for r in report.direct() {
+                    for g in &r.direct {
+                        any_direct = true;
+                        let by = actor_label(ctx, g.granted_by).await;
+                        lines.push(format!(
+                            "  {} {:<20} {:<12} {} | by {} | {}",
+                            r.short_tag,
+                            r.rank_id,
+                            g.scope_server_id.as_deref().unwrap_or("global"),
+                            describe_lifetime(g.expires_at, now),
+                            by,
+                            g.reason
+                        ));
+                    }
+                    if r.direct.len() > 1 {
+                        lines.push(format!(
+                            "  ! {} direct grants of {} are in force; run /rank diagnose",
+                            r.direct.len(),
+                            r.rank_id
+                        ));
+                    }
+                }
+                if !any_direct {
+                    lines.push("  (none)".into());
+                }
+
+                lines.push("INHERITED (derived, not assigned):".into());
+                let mut any_inherited = false;
+                for r in report.inherited_only() {
+                    any_inherited = true;
                     lines.push(format!(
-                        "  [{}] {} | scope={} | reason={}",
-                        status,
+                        "  {} {:<20} via {}",
+                        r.short_tag,
                         r.rank_id,
-                        r.scope_server_id.as_deref().unwrap_or("global"),
-                        r.reason
+                        r.shortest_chain().join(" -> ")
                     ));
+                }
+                if !any_inherited {
+                    lines.push("  (none)".into());
+                }
+
+                if !report.inactive.is_empty() {
+                    lines.push("NOT IN FORCE (newest first, max 10):".into());
+                    for i in report.inactive.iter().take(10) {
+                        lines.push(format!(
+                            "  [{}] {} | scope={} | {}",
+                            i.reason.label(),
+                            i.assignment.rank_id,
+                            i.assignment.scope_server_id.as_deref().unwrap_or("global"),
+                            i.assignment.reason
+                        ));
+                    }
+                }
+                for unknown in &report.unknown_rank_ids {
+                    lines.push(format!(
+                        "  ! rank `{unknown}` is assigned but not defined in the loaded content; it grants nothing"
+                    ));
+                }
+                Ok(CommandOutput::ok(lines))
+            }
+            "effective" => {
+                let name = parsed.args.get(1).ok_or_else(|| {
+                    CoreError::Validation("usage: /rank effective <username> [node-prefix]".into())
+                })?;
+                let filter = parsed.args.get(2).map(String::as_str).unwrap_or("");
+                let acct = resolve_target_account(ctx, name).await?;
+                let rows = ctx.store.list_player_ranks(acct.id).await?;
+                let report = {
+                    let reg = ctx.ranks.read().await;
+                    reg.resolve_authority(acct.id, &rows, Utc::now(), &server_id)
+                };
+                let mut lines = vec![format!(
+                    "Effective permission rules for {} on {} (best rule per pattern):",
+                    acct.username, server_id
+                )];
+                let mut n = 0;
+                for r in report
+                    .effective_rules
+                    .iter()
+                    .filter(|r| r.node.starts_with(filter))
+                {
+                    n += 1;
+                    lines.push(format!(
+                        "  {:<5} {:<28} from {} (prio {})",
+                        format!("{:?}", r.effect).to_uppercase(),
+                        r.node,
+                        r.from_rank,
+                        r.rank_priority
+                    ));
+                }
+                if n == 0 {
+                    lines.push("  (no matching rules)".into());
+                }
+                lines.push("For one concrete node use /rank explain <user> <node>.".into());
+                Ok(CommandOutput::ok(lines))
+            }
+            "explain" => {
+                let (Some(name), Some(node)) = (parsed.args.get(1), parsed.args.get(2)) else {
+                    return Err(CoreError::Validation(
+                        "usage: /rank explain <username> <permission.node> [server-id]".into(),
+                    ));
+                };
+                let target_server = parsed.args.get(3).cloned().unwrap_or(server_id.clone());
+                let acct = resolve_target_account(ctx, name).await?;
+                let rows = ctx.store.list_player_ranks(acct.id).await?;
+                let ex = {
+                    let reg = ctx.ranks.read().await;
+                    reg.explain_permission(&rows, node, Utc::now(), &target_server)
+                };
+                let mut lines = vec![
+                    format!(
+                        "Permission check: {} -> {} on {}",
+                        acct.username, ex.node, ex.server_id
+                    ),
+                    format!(
+                        "RESULT: {}{}",
+                        if ex.allowed { "ALLOWED" } else { "DENIED" },
+                        if ex.staff_restricted {
+                            " (staff-restricted node)"
+                        } else {
+                            ""
+                        }
+                    ),
+                    ex.summary.clone(),
+                ];
+                if ex.considered.len() > 1 {
+                    lines.push("Other rules that matched (lower precedence):".into());
+                    for c in ex.considered.iter().skip(1) {
+                        lines.push(format!(
+                            "  {} `{}` {:?} [{}]",
+                            c.rank_id,
+                            c.rule_node,
+                            c.effect,
+                            if c.via.is_empty() {
+                                "direct".to_string()
+                            } else {
+                                format!("inherited: {}", c.via.join(" -> "))
+                            }
+                        ));
+                    }
+                }
+                for i in &ex.ignored {
+                    lines.push(format!(
+                        "  ignored: {} `{}` - {}",
+                        i.rank_id, i.rule_node, i.reason
+                    ));
+                }
+                Ok(CommandOutput::ok(lines))
+            }
+            "manageable" => {
+                let assignments = match caller.account_id {
+                    Some(id) => ctx.store.list_player_ranks(id).await?,
+                    None => Vec::new(),
+                };
+                let reg = ctx.ranks.read().await;
+                let console = caller.source == crate::engine::CommandSource::Console;
+                let mut lines = vec![if console {
+                    "Ranks you may grant/revoke (server console: no hierarchy limit):".to_string()
+                } else {
+                    "Ranks you may grant/revoke (staff hierarchy applies):".to_string()
+                }];
+                for r in reg.all_ranks() {
+                    let ok = console
+                        || reg
+                            .can_actor_manage_rank(&assignments, &r.id, Utc::now(), &server_id)
+                            .is_ok();
+                    if ok {
+                        lines.push(format!("  {} {}", r.short_tag, r.id));
+                    }
                 }
                 Ok(CommandOutput::ok(lines))
             }
@@ -430,12 +679,7 @@ impl CommandHandler for RankCmd {
                     let reg = ctx.ranks.read().await;
                     reg.check_assignment_eligibility(rank_id, target_stats.level)?;
                     if let Some(ref assigns) = actor_assigns {
-                        reg.can_actor_manage_rank(
-                            assigns,
-                            rank_id,
-                            Utc::now(),
-                            ctx.server.server_id(),
-                        )?;
+                        reg.can_actor_manage_rank(assigns, rank_id, Utc::now(), &server_id)?;
                     }
                 }
                 let expires_at = match parsed.args.get(3).map(String::as_str) {
@@ -452,13 +696,42 @@ impl CommandHandler for RankCmd {
                     "administrative grant".to_string()
                 };
 
-                if parsed.dry_run {
-                    return Ok(CommandOutput::dry_run(vec![format!(
-                        "DRY-RUN: Would grant `{rank_id}` to `{}` (scope={}, expires={:?}, reason=\"{reason}\")",
+                // Refuse early (also in dry-run) when the account already holds this rank, so the
+                // preview matches what the real command would do.
+                let now = Utc::now();
+                let existing = ctx.store.list_player_ranks(acct.id).await?;
+                if let Some(held) = existing.iter().find(|a| {
+                    a.rank_id == *rank_id
+                        && a.revoked_at.is_none()
+                        && a.expires_at.is_none_or(|e| e > now)
+                        && a.scope_server_id.as_deref() == scope_server
+                }) {
+                    return Err(CoreError::Conflict(format!(
+                        "`{}` already holds `{rank_id}` ({}; {}). Revoke it first to change its lifetime or scope",
                         acct.username,
                         scope_server.unwrap_or("global"),
-                        expires_at
-                    )]));
+                        describe_lifetime(held.expires_at, now)
+                    )));
+                }
+
+                let mut notes = Vec::new();
+                if let Some(srv) = scope_server {
+                    if srv != server_id {
+                        notes.push(format!(
+                            "Note: scope `{srv}` is not this shard (`{server_id}`); the rank takes effect only there."
+                        ));
+                    }
+                }
+
+                if parsed.dry_run {
+                    let mut lines = vec![format!(
+                        "DRY-RUN: Would grant `{rank_id}` to `{}` (scope={}, {}, reason=\"{reason}\")",
+                        acct.username,
+                        scope_server.unwrap_or("global"),
+                        describe_lifetime(expires_at, now)
+                    )];
+                    lines.extend(notes);
+                    return Ok(CommandOutput::dry_run(lines));
                 }
 
                 let assignment = ctx
@@ -473,26 +746,43 @@ impl CommandHandler for RankCmd {
                     )
                     .await?;
 
-                Ok(CommandOutput::ok(vec![format!(
-                    "Granted `{}` to `{}` (assignment_id={}, expires={:?}).",
+                let mut lines = vec![format!(
+                    "Granted `{}` to `{}` (scope={}, {}, assignment_id={}).",
                     assignment.rank_id,
                     acct.username,
-                    assignment.assignment_id,
-                    assignment.expires_at
-                )]))
+                    scope_server.unwrap_or("global"),
+                    describe_lifetime(assignment.expires_at, now),
+                    assignment.assignment_id
+                )];
+                lines.extend(notes);
+                Ok(CommandOutput::ok(lines))
             }
             "revoke" => {
                 let target_name = parsed.args.get(1).ok_or_else(|| {
                     CoreError::Validation(
-                        "usage: /rank revoke <username> <RANK_ID> [reason]".into(),
+                        "usage: /rank revoke <username> <RANK_ID> [scope=<server-id|global>] [reason]".into(),
                     )
                 })?;
                 let rank_id = parsed
                     .args
                     .get(2)
                     .ok_or_else(|| CoreError::Validation("missing RANK_ID".into()))?;
-                let reason = if parsed.args.len() > 3 {
-                    parsed.args[3..].join(" ")
+                let (scope_filter, reason_start) = match parsed
+                    .args
+                    .get(3)
+                    .and_then(|a| a.strip_prefix("scope="))
+                {
+                    Some("global") => (RankScopeFilter::Global, 4),
+                    Some("") => {
+                        return Err(CoreError::Validation(
+                            "scope= needs a server id or `global`".into(),
+                        ))
+                    }
+                    Some(srv) => (RankScopeFilter::Server(srv.to_string()), 4),
+                    None => (RankScopeFilter::Any, 3),
+                };
+                let reason = if parsed.args.len() > reason_start {
+                    parsed.args[reason_start..].join(" ")
                 } else {
                     "administrative revocation".to_string()
                 };
@@ -503,26 +793,35 @@ impl CommandHandler for RankCmd {
                     })?;
                     let actor_assigns = ctx.store.list_player_ranks(actor_id).await?;
                     let reg = ctx.ranks.read().await;
-                    if !reg.has_permission(
-                        &actor_assigns,
-                        "admin.rank.revoke",
-                        Utc::now(),
-                        ctx.server.server_id(),
-                    ) {
-                        return Err(CoreError::Forbidden("admin.rank.revoke".into()));
-                    }
-                    reg.can_actor_manage_rank(
-                        &actor_assigns,
-                        rank_id,
-                        Utc::now(),
-                        ctx.server.server_id(),
-                    )?;
+                    reg.can_actor_manage_rank(&actor_assigns, rank_id, Utc::now(), &server_id)?;
+                }
+
+                // Matching assignments in force, so the preview and the result are exact.
+                let now = Utc::now();
+                let rows = ctx.store.list_player_ranks(acct.id).await?;
+                let matching: Vec<_> = rows
+                    .iter()
+                    .filter(|a| {
+                        a.rank_id == *rank_id
+                            && a.revoked_at.is_none()
+                            && a.expires_at.is_none_or(|e| e > now)
+                            && scope_filter.matches(a.scope_server_id.as_deref())
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    return Err(CoreError::NotFound(format!(
+                        "`{}` has no active `{rank_id}` assignment matching {}",
+                        acct.username,
+                        scope_filter.describe()
+                    )));
                 }
 
                 if parsed.dry_run {
                     return Ok(CommandOutput::dry_run(vec![format!(
-                        "DRY-RUN: Would revoke `{rank_id}` from `{}` (reason=\"{reason}\")",
-                        acct.username
+                        "DRY-RUN: Would revoke {} active `{rank_id}` assignment(s) from `{}` ({}, reason=\"{reason}\")",
+                        matching.len(),
+                        acct.username,
+                        scope_filter.describe()
                     )]));
                 }
                 if !parsed.confirm {
@@ -533,35 +832,115 @@ impl CommandHandler for RankCmd {
 
                 let count = ctx
                     .store
-                    .revoke_rank(acct.id, rank_id, caller.account_id, &reason)
+                    .revoke_rank_scoped(
+                        acct.id,
+                        rank_id,
+                        &scope_filter,
+                        caller.account_id,
+                        &reason,
+                    )
                     .await?;
                 Ok(CommandOutput::ok(vec![format!(
-                    "Revoked {count} active `{rank_id}` assignment(s) from `{}`.",
-                    acct.username
+                    "Revoked {count} active `{rank_id}` assignment(s) from `{}` ({}).",
+                    acct.username,
+                    scope_filter.describe()
                 )]))
             }
             "audit" => {
-                let name = parsed
-                    .args
-                    .get(1)
-                    .ok_or_else(|| CoreError::Validation("usage: /rank audit <username>".into()))?;
+                let name = parsed.args.get(1).ok_or_else(|| {
+                    CoreError::Validation("usage: /rank audit <username>".into())
+                })?;
                 let acct = resolve_target_account(ctx, name).await?;
-                let entries = ctx.store.list_rank_audit(acct.id, 20).await?;
-                let mut lines = vec![format!("Rank Audit History for {}:", acct.username)];
+                let entries = ctx.store.list_rank_audit(acct.id, 25).await?;
+                let mut lines = vec![format!("Rank Audit History for {} (newest first):", acct.username)];
                 for e in entries {
                     lines.push(format!(
-                        "  {} | {:<6} | {} | reason={}",
+                        "  {} | {:<7} | {} | scope={} | by {} | {}",
                         e.created_at.format("%Y-%m-%d %H:%M:%S"),
                         e.action,
                         e.rank_id,
+                        e.scope_server_id.as_deref().unwrap_or("global"),
+                        actor_label(ctx, e.actor_account_id).await,
                         e.reason
                     ));
                 }
                 Ok(CommandOutput::ok(lines))
             }
-            _ => Err(CoreError::Validation(
-                "usage: /rank <list|inspect|grant|revoke|audit>".into(),
-            )),
+            "diagnose" => {
+                let mut report = ctx.store.check_rank_integrity().await?;
+                let bootstrap = ctx.store.bootstrap_state("OVERSEER").await?;
+                {
+                    let reg = ctx.ranks.read().await;
+                    for (rank_id, holders) in &report.active_rank_holders {
+                        if reg.get(rank_id).is_none() {
+                            report.issues.push(zs_persistence::RankIntegrityIssue {
+                                kind: zs_persistence::RankIntegrityIssueKind::UnknownRank,
+                                account_id: None,
+                                rank_id: Some(rank_id.clone()),
+                                scope_server_id: None,
+                                detail: format!(
+                                    "{holders} active assignment(s) reference a rank missing from the loaded content"
+                                ),
+                            });
+                        }
+                    }
+                }
+                let mut lines = vec![
+                    format!(
+                        "Rank database: {} assignment(s), {} in force",
+                        report.total_assignments, report.active_assignments
+                    ),
+                    format!(
+                        "Bootstrap: claim recorded={}, active OVERSEER holders={}, web bootstrap {}",
+                        bootstrap.claim_recorded,
+                        bootstrap.active_holders,
+                        if bootstrap.is_open() { "OPEN" } else { "closed" }
+                    ),
+                ];
+                if !report.active_rank_holders.is_empty() {
+                    let holders: Vec<String> = report
+                        .active_rank_holders
+                        .iter()
+                        .map(|(r, n)| format!("{r}={n}"))
+                        .collect();
+                    lines.push(format!("Holders per rank: {}", holders.join(", ")));
+                }
+                if report.issues.is_empty() {
+                    lines.push("RESULT: consistent (0 issues)".into());
+                } else {
+                    lines.push(format!("RESULT: {} issue(s) found", report.issues.len()));
+                    for i in &report.issues {
+                        lines.push(format!(
+                            "  - {:?}: rank={} account={} {}",
+                            i.kind,
+                            i.rank_id.as_deref().unwrap_or("-"),
+                            i.account_id.map(|a| a.to_string()).unwrap_or_else(|| "-".into()),
+                            i.detail
+                        ));
+                    }
+                    lines.push("Expired-but-open rows are repaired by `/rank sweep --confirm`.".into());
+                }
+                Ok(CommandOutput::ok(lines))
+            }
+            "sweep" => {
+                if parsed.dry_run {
+                    return Ok(CommandOutput::dry_run(vec![
+                        "DRY-RUN: Would close every assignment that is past its expiry.".into(),
+                    ]));
+                }
+                if !parsed.confirm {
+                    return Err(CoreError::Validation(
+                        "`/rank sweep` requires `--confirm` (or preview with `--dry-run`)".into(),
+                    ));
+                }
+                let n = ctx.store.expire_stale_ranks().await?;
+                Ok(CommandOutput::ok(vec![format!(
+                    "Closed {n} expired assignment(s)."
+                )]))
+            }
+            other => Err(CoreError::Validation(format!(
+                "unknown subcommand `{other}`. usage: /rank <list|tree|inspect|effective|explain|manageable|grant|revoke|audit|diagnose|sweep>"
+            ))),
         }
     }
 }

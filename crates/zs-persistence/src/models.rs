@@ -184,8 +184,6 @@ pub enum RankIntegrityIssueKind {
     BootstrapMarkerMissing,
     /// An active assignment references a rank id absent from the loaded rank registry.
     UnknownRank,
-    /// A PlayerIdentity rank is configured with staff-restricted permissions (firewall breach).
-    FirewallViolation,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

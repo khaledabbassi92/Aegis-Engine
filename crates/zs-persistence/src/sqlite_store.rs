@@ -911,7 +911,7 @@ impl PlatformStore for SqliteStore {
                 account_id: None,
                 rank_id: Some("OVERSEER".into()),
                 scope_server_id: None,
-                detail: "OVERSEER assignments exist but the bootstrap claim is not recorded;                          the web bootstrap could reopen if they are revoked"
+                detail: "OVERSEER assignments exist but the bootstrap claim is not recorded; the web bootstrap could reopen if they are revoked"
                     .into(),
             });
         }
