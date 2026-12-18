@@ -11,12 +11,13 @@ use zs_commands::runtime::OnlinePlayerSummary;
 use zs_commands::{
     register_builtin_commands, CommandCaller, CommandEngine, CommandSource, ServerControlBridge,
 };
+use zs_core::security::{validate_new_username, validate_password_len, MAX_PASSWORD_LEN};
 use zs_core::{
     AccountId, ContentPack, CoreError, CoreResult, DifficultyPreset, NonceReplayGuard,
     ServerConfig, TokenBucket, Vec3,
 };
 use zs_persistence::{
-    hash_password, sha256_hex, verify_password, PlatformStore, PunishmentType,
+    hash_password, sha256_hex, verify_password, BootstrapState, PlatformStore, PunishmentType,
     ServerInstanceRecord, TokenAuthority,
 };
 use zs_progression::{PlayerCard, PlayerStats, ProgressionEngine, XpSource};
@@ -86,6 +87,14 @@ struct GraceRecoveryEntry {
     hp: f32,
 }
 
+/// Rank granted by the one-time web bootstrap claim.
+pub const BOOTSTRAP_RANK_ID: &str = "OVERSEER";
+/// Rank every new account starts with.
+const DEFAULT_RANK_ID: &str = "RECON-ASSET";
+/// Concurrent Argon2 operations allowed. Hashing is deliberately expensive; bounding it keeps a
+/// flood of auth requests from starving the simulation and network tasks.
+const MAX_CONCURRENT_PASSWORD_OPS: usize = 4;
+
 pub struct GameServerHost {
     pub server_id: String,
     pub display_name: String,
@@ -100,6 +109,12 @@ pub struct GameServerHost {
     pub sessions: RwLock<HashMap<AccountId, ConnectedSession>>,
     grace_cache: Mutex<HashMap<AccountId, GraceRecoveryEntry>>,
     rate_limiter: Mutex<TokenBucket>,
+    /// Strict per-key limiter for credential attempts (burst 8, then one per 2 seconds).
+    auth_limiter: Mutex<TokenBucket>,
+    password_slots: tokio::sync::Semaphore,
+    /// Valid hash of a throwaway password, verified against when the username does not exist so
+    /// that unknown-user and wrong-password logins take the same time.
+    dummy_password_hash: String,
     nonce_guard: Mutex<NonceReplayGuard>,
     pub broadcast_tx: broadcast::Sender<ServerMessage>,
     pub shutdown_tx: watch::Sender<bool>,
@@ -152,6 +167,9 @@ impl GameServerHost {
             sessions: RwLock::new(HashMap::new()),
             grace_cache: Mutex::new(HashMap::new()),
             rate_limiter: Mutex::new(rate_limiter),
+            auth_limiter: Mutex::new(TokenBucket::new(0.5, 8.0)),
+            password_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PASSWORD_OPS),
+            dummy_password_hash: hash_password("timing-equalizer-not-a-real-password")?,
             nonce_guard: Mutex::new(nonce_guard),
             broadcast_tx,
             shutdown_tx,
@@ -167,45 +185,119 @@ impl GameServerHost {
             .map_err(CoreError::RateLimited)
     }
 
+    /// Applies the strict credential-attempt limiter to `key` (e.g. `login:alice`).
+    fn check_auth_attempt(&self, key: &str) -> CoreResult<()> {
+        let key: String = key.chars().take(80).collect();
+        self.auth_limiter
+            .lock()
+            .expect("auth_limiter")
+            .check(&key, 1.0)
+            .map_err(CoreError::RateLimited)
+    }
+
+    async fn password_slot(&self) -> CoreResult<tokio::sync::SemaphorePermit<'_>> {
+        match tokio::time::timeout(Duration::from_secs(5), self.password_slots.acquire()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err(CoreError::Internal("password worker pool closed".into())),
+            Err(_) => Err(CoreError::RateLimited(1000)),
+        }
+    }
+
+    /// Argon2 hashing on the blocking pool, bounded by `password_slots`.
+    async fn hash_password_blocking(&self, password: &str) -> CoreResult<String> {
+        let _slot = self.password_slot().await?;
+        let pw = password.to_string();
+        tokio::task::spawn_blocking(move || hash_password(&pw))
+            .await
+            .map_err(|e| CoreError::Internal(format!("password hashing task failed: {e}")))?
+    }
+
+    async fn verify_password_blocking(&self, password: &str, hash: &str) -> CoreResult<bool> {
+        let _slot = self.password_slot().await?;
+        let (pw, hash) = (password.to_string(), hash.to_string());
+        tokio::task::spawn_blocking(move || verify_password(&pw, &hash))
+            .await
+            .map_err(|e| CoreError::Internal(format!("password verify task failed: {e}")))
+    }
+
     pub async fn register_account(
         &self,
         username: &str,
         password: &str,
     ) -> CoreResult<(String, PlayerCard)> {
-        let pw_hash = hash_password(password)?;
+        let username = validate_new_username(username)?;
+        validate_password_len(password)?;
+        let pw_hash = self.hash_password_blocking(password).await?;
         let acct = self
             .store
-            .create_account(username, &pw_hash, "RECON-ASSET")
+            .create_account(&username, &pw_hash, DEFAULT_RANK_ID)
             .await?;
         self.issue_login_session(acct.id, &acct.username).await
     }
 
+    /// State of the one-time web bootstrap, as seen by the store.
+    pub async fn bootstrap_state(&self) -> CoreResult<BootstrapState> {
+        self.store.bootstrap_state(BOOTSTRAP_RANK_ID).await
+    }
+
+    /// Claims the initial OVERSEER account.
+    ///
+    /// This is a *bootstrap* of in-game authority, not a web privilege: the resulting account is
+    /// authorized exclusively through its OVERSEER rank assignment like any other staff account.
+    /// The claim is atomic (see `PlatformStore::claim_initial_overseer`) and one-time: after it,
+    /// further OVERSEER grants require an existing authorized actor or the server console.
     pub async fn register_overseer_bootstrap(
         &self,
         username: &str,
         password: &str,
     ) -> CoreResult<(String, PlayerCard)> {
-        if self.store.has_active_staff_role("OVERSEER").await? {
-            return Err(CoreError::Forbidden(
-                "initial OVERSEER account has already been claimed".into(),
-            ));
+        const CLOSED: &str = "initial OVERSEER account has already been claimed";
+        let username = validate_new_username(username)?;
+        validate_password_len(password)?;
+        if self.ranks.read().await.get(BOOTSTRAP_RANK_ID).is_none() {
+            return Err(CoreError::Config(format!(
+                "rank `{BOOTSTRAP_RANK_ID}` is not defined in the loaded content"
+            )));
         }
-        let pw_hash = hash_password(password)?;
-        let acct = self
+        // Cheap early exit before spending an Argon2 hash on a closed endpoint.
+        if !self.bootstrap_state().await?.is_open() {
+            return Err(CoreError::Forbidden(CLOSED.into()));
+        }
+        let pw_hash = self.hash_password_blocking(password).await?;
+        let acct = match self
             .store
-            .create_account(username, &pw_hash, "RECON-ASSET")
-            .await?;
-        self.store
-            .grant_rank(
-                acct.id,
-                "OVERSEER",
-                None,
-                "Initial command console bootstrap claim",
-                None,
-                None,
-            )
-            .await?;
+            .claim_initial_overseer(&username, &pw_hash, DEFAULT_RANK_ID, BOOTSTRAP_RANK_ID)
+            .await
+        {
+            Ok(a) => a,
+            // Lost a race with another claimant: report it the same way as the early exit.
+            Err(CoreError::Conflict(m)) if !self.bootstrap_state().await?.is_open() => {
+                return Err(CoreError::Forbidden(m));
+            }
+            Err(e) => return Err(e),
+        };
+        tracing::warn!(
+            target: "audit",
+            account = %acct.id,
+            username = %acct.username,
+            "initial {BOOTSTRAP_RANK_ID} account claimed via web bootstrap; the endpoint is now closed"
+        );
         self.issue_login_session(acct.id, &acct.username).await
+    }
+
+    /// Fails with `Forbidden(node)` unless the account holds `node` on this server right now.
+    pub async fn require_permission(&self, account_id: AccountId, node: &str) -> CoreResult<()> {
+        let assignments = self.store.list_player_ranks(account_id).await?;
+        let allowed =
+            self.ranks
+                .read()
+                .await
+                .has_permission(&assignments, node, Utc::now(), &self.server_id);
+        if allowed {
+            Ok(())
+        } else {
+            Err(CoreError::Forbidden(node.to_string()))
+        }
     }
 
     pub async fn verify_bearer_session(&self, token: &str) -> CoreResult<(AccountId, String)> {
@@ -231,14 +323,24 @@ impl GameServerHost {
         username: &str,
         password: &str,
     ) -> CoreResult<(String, PlayerCard)> {
-        let acct = self
-            .store
-            .get_account_by_username(username)
-            .await?
-            .ok_or_else(|| CoreError::Unauthorized("invalid credentials".into()))?;
-        if acct.is_disabled || !verify_password(password, &acct.password_hash) {
-            return Err(CoreError::Unauthorized("invalid credentials".into()));
+        let invalid = || CoreError::Unauthorized("invalid credentials".into());
+        self.check_auth_attempt(&format!("login:{}", username.trim().to_ascii_lowercase()))?;
+        if password.len() > MAX_PASSWORD_LEN {
+            return Err(invalid());
         }
+
+        let found = self.store.get_account_by_username(username).await?;
+        // Always perform one verification, against a dummy hash for unknown users, so response
+        // time does not reveal which usernames exist.
+        let hash = found
+            .as_ref()
+            .map(|a| a.password_hash.as_str())
+            .unwrap_or(self.dummy_password_hash.as_str());
+        let password_ok = self.verify_password_blocking(password, hash).await?;
+        let acct = match found {
+            Some(a) if password_ok && !a.is_disabled => a,
+            _ => return Err(invalid()),
+        };
 
         let server_id = self.config.read().await.server_id.clone();
         self.ensure_not_banned(acct.id, &server_id).await?;
@@ -724,6 +826,58 @@ impl GameServerHost {
     }
 
     /// Background simulation tick & server heartbeat task.
+    /// Logs the state of rank data at startup so inconsistencies are visible immediately.
+    pub async fn startup_integrity_check(&self) -> CoreResult<()> {
+        let closed = self.store.expire_stale_ranks().await?;
+        if closed > 0 {
+            tracing::info!(closed, "closed expired rank assignments at startup");
+        }
+        let report = self.store.check_rank_integrity().await?;
+        if report.is_consistent() {
+            tracing::info!(
+                active = report.active_assignments,
+                total = report.total_assignments,
+                "rank integrity check passed"
+            );
+        } else {
+            for issue in &report.issues {
+                tracing::warn!(kind = ?issue.kind, rank = ?issue.rank_id, account = ?issue.account_id, "rank integrity issue: {}", issue.detail);
+            }
+            tracing::warn!(
+                issues = report.issues.len(),
+                "rank integrity check found issues; run `/rank diagnose` from the console"
+            );
+        }
+        let bs = self.bootstrap_state().await?;
+        if bs.is_open() {
+            tracing::warn!(
+                "web bootstrap is OPEN: the first caller of /api/v1/auth/bootstrap-overseer becomes {BOOTSTRAP_RANK_ID}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Periodic housekeeping: closes expired rank assignments so history shows when each
+    /// ended. Authority never depends on this loop (expiry is evaluated at read time); it only
+    /// keeps the stored state tidy and the audit trail complete.
+    pub async fn run_maintenance_loop(self: Arc<Self>) {
+        let mut shutdown = self.shutdown_tx.subscribe();
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {
+                    match self.store.expire_stale_ranks().await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(closed = n, "closed expired rank assignments"),
+                        Err(e) => tracing::error!("rank maintenance failed: {e}"),
+                    }
+                }
+                _ = shutdown.changed() => break,
+            }
+        }
+    }
+
     pub async fn run_simulation_loop(self: Arc<Self>) {
         let tick_hz = self.config.read().await.tick_rate_hz.max(1);
         let dt_secs = 1.0 / (tick_hz as f32);

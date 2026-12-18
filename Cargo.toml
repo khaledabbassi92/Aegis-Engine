@@ -42,3 +42,10 @@ tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1.11", features = ["v4", "v7", "serde"] }
+
+# Argon2 is intentionally expensive; unoptimized it is ~20x slower and makes any test that
+# registers or logs in several accounts needlessly slow. Optimize just the hashing crates.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

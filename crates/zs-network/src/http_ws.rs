@@ -189,9 +189,13 @@ async fn world_handler(State(host): State<Arc<GameServerHost>>) -> impl IntoResp
 }
 
 async fn bootstrap_status_handler(State(host): State<Arc<GameServerHost>>) -> Response {
-    match host.store.has_active_staff_role("OVERSEER").await {
-        Ok(has_overseer) => Json(serde_json::json!({
-            "has_overseer": has_overseer,
+    match host.bootstrap_state().await {
+        Ok(state) => Json(serde_json::json!({
+            // `has_overseer`: someone currently holds the rank (kept for existing clients).
+            // `bootstrap_open`: the one-time claim can still be made. These differ once the claim
+            // has been used, even if the Overseer was later revoked.
+            "has_overseer": state.active_holders > 0,
+            "bootstrap_open": state.is_open(),
             "server_id": host.server_id,
             "display_name": host.display_name,
         }))
@@ -296,8 +300,15 @@ async fn evaluate_rank_handler(
     headers: HeaderMap,
     Json(body): Json<EvaluateRankPayload>,
 ) -> Response {
-    if let Err(resp) = authenticate_bearer(&host, &headers).await {
-        return resp;
+    let (actor_id, actor_name) = match authenticate_bearer(&host, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    // Anyone may evaluate their own authority; evaluating someone else's is a staff inspection.
+    if !actor_name.eq_ignore_ascii_case(body.username.trim()) {
+        if let Err(e) = host.require_permission(actor_id, "mod.inspect").await {
+            return core_err_to_response(e);
+        }
     }
     let acct = match host.store.get_account_by_username(&body.username).await {
         Ok(Some(a)) => a,
@@ -339,8 +350,14 @@ async fn admin_overview_handler(
     State(host): State<Arc<GameServerHost>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(resp) = authenticate_bearer(&host, &headers).await {
-        return resp;
+    let (actor_id, _) = match authenticate_bearer(&host, &headers).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    // The overview exposes every account's rank assignments, punishments and the command audit
+    // log: it is a staff inspection surface, not something any signed-in player may read.
+    if let Err(e) = host.require_permission(actor_id, "mod.inspect").await {
+        return core_err_to_response(e);
     }
     let accounts = match host.store.list_accounts(100).await {
         Ok(a) => a,
@@ -392,6 +409,9 @@ async fn admin_command_handler(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if let Err(e) = host.check_rate_limit(&format!("admin_cmd:{account_id}"), 1.0) {
+        return core_err_to_response(e);
+    }
     let caller = CommandCaller {
         account_id: Some(account_id),
         label: username,

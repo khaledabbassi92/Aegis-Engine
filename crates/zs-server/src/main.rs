@@ -59,6 +59,7 @@ async fn main() -> anyhow::Result<ExitCode> {
 
     let store = open_store(&config.database).await?;
     let host = GameServerHost::new(config.clone(), content, store)?;
+    host.startup_integrity_check().await?;
     host.publish_heartbeat().await?;
 
     // Start QUIC multiplayer listener
@@ -70,6 +71,17 @@ async fn main() -> anyhow::Result<ExitCode> {
     let sim_handle = tokio::spawn(async move {
         sim_host.run_simulation_loop().await;
     });
+    // Supervise the simulation: if it dies (panic) the server must not keep accepting players
+    // into a world that no longer advances. Log it and shut down so a supervisor can restart us.
+    let supervised_host = host.clone();
+    let sim_watch = tokio::spawn(async move {
+        if let Err(e) = sim_handle.await {
+            tracing::error!("simulation loop terminated abnormally: {e}; shutting down");
+            let _ = supervised_host.shutdown_tx.send(true);
+        }
+    });
+
+    tokio::spawn(host.clone().run_maintenance_loop());
 
     // Start Axum HTTP/WebSocket listener
     let http_addr: SocketAddr = config.network.http_bind.parse()?;
@@ -120,7 +132,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         _ = main_shutdown.changed() => {}
     }
 
-    let _ = sim_handle.await;
+    let _ = sim_watch.await;
     let _ = server_task.await;
     tracing::info!("Aegis Quarantine Server stopped cleanly.");
     Ok(ExitCode::SUCCESS)
